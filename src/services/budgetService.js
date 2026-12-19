@@ -1,5 +1,6 @@
-const supabase = require('../config/supabase');
-const expenseService = require('./expenseService');
+import supabase from '../config/supabase.js';
+import expenseService from './expenseService.js';
+import { getBoundsForMonth, getKolkataDates } from '../utils/dateUtils.js';
 
 const ALERT_THRESHOLDS = [50, 80, 100];
 
@@ -7,49 +8,23 @@ const ALERT_THRESHOLDS = [50, 80, 100];
  * Returns current month (YYYY-MM), monthStart/monthEnd (YYYY-MM-DD),
  * daysInMonth, daysElapsed, and daysRemaining in Asia/Kolkata timezone.
  */
-function getMonthTimeInfo(now = new Date()) {
-  const today = expenseService.formatDate(now);
-  const [yearStr, monthStr, dayStr] = today.split('-');
-  const year = Number(yearStr);
-  const monthNum = Number(monthStr);
-  const dayOfMonth = Number(dayStr);
-
-  const month = `${yearStr}-${monthStr}`;
-  const monthStart = `${month}-01`;
-  const daysInMonth = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
-  const monthEnd = `${month}-${String(daysInMonth).padStart(2, '0')}`;
-  const daysElapsed = Math.max(dayOfMonth, 1);
-  const daysRemaining = Math.max(daysInMonth - dayOfMonth + 1, 1);
-
+export function getMonthTimeInfo(now = new Date()) {
+  const dates = getKolkataDates(now);
   return {
-    today,
-    month,
-    monthStart,
-    monthEnd,
-    daysInMonth,
-    daysElapsed,
-    daysRemaining,
-  };
-}
-
-/**
- * Returns start/end YYYY-MM-DD for a given YYYY-MM month string.
- */
-function getBoundsForMonth(monthStr) {
-  const [yearStr, monthPart] = monthStr.split('-');
-  const year = Number(yearStr);
-  const monthNum = Number(monthPart);
-  const lastDay = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
-  return {
-    startDate: `${monthStr}-01`,
-    endDate: `${monthStr}-${String(lastDay).padStart(2, '0')}`,
+    today: dates.today,
+    month: dates.month,
+    monthStart: dates.currentMonthStart,
+    monthEnd: dates.currentMonthEnd,
+    daysInMonth: dates.daysInMonth,
+    daysElapsed: dates.daysElapsed,
+    daysRemaining: dates.daysRemaining,
   };
 }
 
 /**
  * Pure helper to compute remaining budget, percentage used, and daily allowance.
  */
-function computeBudgetMetrics(budgetAmount, spentAmount, daysRemaining) {
+export function computeBudgetMetrics(budgetAmount, spentAmount, daysRemaining) {
   const limit = Number(budgetAmount);
   const spent = Number(spentAmount || 0);
   const remaining = limit - spent;
@@ -94,7 +69,7 @@ async function findBudget(userId, category, month) {
 /**
  * Creates a new monthly budget. Prevents duplicates for the same user, category, and month.
  */
-async function setBudget({ phoneNumber, category = null, amount, month = null }) {
+export async function setBudget({ phoneNumber, category = null, amount, month = null }) {
   const parsedAmount = Number(amount);
   if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
     throw new Error('Budget amount must be a positive number.');
@@ -131,7 +106,7 @@ async function setBudget({ phoneNumber, category = null, amount, month = null })
  * Updates an existing monthly budget and resets alert history for that budget
  * so thresholds can be re-evaluated cleanly against the new limit.
  */
-async function updateBudget({ phoneNumber, category = null, amount, month = null }) {
+export async function updateBudget({ phoneNumber, category = null, amount, month = null }) {
   const parsedAmount = Number(amount);
   if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
     throw new Error('Budget amount must be a positive number.');
@@ -164,7 +139,6 @@ async function updateBudget({ phoneNumber, category = null, amount, month = null
     throw new Error(`Failed to update budget: ${error.message}`);
   }
 
-  // Clear old alerts for this budget so thresholds re-trigger accurately against the new amount
   await supabase
     .from('budget_alerts')
     .delete()
@@ -177,7 +151,7 @@ async function updateBudget({ phoneNumber, category = null, amount, month = null
 /**
  * Deletes a monthly budget for the authorized user.
  */
-async function deleteBudget({ phoneNumber, category = null, month = null }) {
+export async function deleteBudget({ phoneNumber, category = null, month = null }) {
   const targetMonth = month || getMonthTimeInfo().month;
   const normalizedCategory = category && category.trim() ? category.trim() : null;
   const user = await expenseService.findUserByPhone(phoneNumber);
@@ -208,7 +182,7 @@ async function deleteBudget({ phoneNumber, category = null, month = null }) {
 /**
  * Gets status (spent, remaining, percent_used, daily_allowance) for a specific budget.
  */
-async function getBudgetStatus({ phoneNumber, category = null, month = null }) {
+export async function getBudgetStatus({ phoneNumber, category = null, month = null }) {
   const timeInfo = getMonthTimeInfo();
   const targetMonth = month || timeInfo.month;
   const normalizedCategory = category && category.trim() ? category.trim() : null;
@@ -245,7 +219,7 @@ async function getBudgetStatus({ phoneNumber, category = null, month = null }) {
 /**
  * Lists all budgets for a user in the given month with SQL-calculated spending and utilization.
  */
-async function listBudgets({ phoneNumber, month = null }) {
+export async function listBudgets({ phoneNumber, month = null }) {
   const timeInfo = getMonthTimeInfo();
   const targetMonth = month || timeInfo.month;
   const user = await expenseService.findUserByPhone(phoneNumber);
@@ -272,7 +246,7 @@ async function listBudgets({ phoneNumber, month = null }) {
   const { startDate, endDate } = getBoundsForMonth(targetMonth);
   const daysRemaining = targetMonth === timeInfo.month ? timeInfo.daysRemaining : 0;
 
-  const statuses = await Promise.all(
+  return Promise.all(
     budgets.map(async (b) => {
       const spent = await expenseService.sumExpensesForRange(
         user.id,
@@ -288,14 +262,12 @@ async function listBudgets({ phoneNumber, month = null }) {
       };
     })
   );
-
-  return statuses;
 }
 
 /**
  * Calculates an estimated month-end spending forecast based on average daily spending so far.
  */
-async function getSpendingForecast(phoneNumber) {
+export async function getSpendingForecast(phoneNumber) {
   const user = await expenseService.findUserByPhone(phoneNumber);
   if (!user) {
     return null;
@@ -306,7 +278,6 @@ async function getSpendingForecast(phoneNumber) {
 
   const averageDailySpend = Number((spentSoFar / daysElapsed).toFixed(2));
   const estimatedMonthEnd = Number((averageDailySpend * daysInMonth).toFixed(2));
-
   const overallBudget = await findBudget(user.id, null, month);
 
   return {
@@ -324,9 +295,8 @@ async function getSpendingForecast(phoneNumber) {
 /**
  * Checks whether any overall or touched category budgets crossed 50%, 80%, or 100%.
  * Persists sent thresholds in budget_alerts to prevent duplicate notifications.
- * Returns an array of newly triggered alert objects.
  */
-async function checkAndRecordBudgetAlerts(phoneNumber, categoriesTouched = []) {
+export async function checkAndRecordBudgetAlerts(phoneNumber, categoriesTouched = []) {
   const user = await expenseService.findUserByPhone(phoneNumber);
   if (!user) {
     return [];
@@ -348,7 +318,6 @@ async function checkAndRecordBudgetAlerts(phoneNumber, categoriesTouched = []) {
     categoriesTouched.filter(Boolean).map((c) => c.trim().toLowerCase())
   );
 
-  // Only check the overall budget (category === null) and budgets matching touched categories
   const relevantBudgets = budgets.filter(
     (b) => b.category === null || touchedLower.has(b.category.toLowerCase())
   );
@@ -370,7 +339,6 @@ async function checkAndRecordBudgetAlerts(phoneNumber, categoriesTouched = []) {
       continue;
     }
 
-    // Check which thresholds were already alerted this month
     const { data: existingAlerts } = await supabase
       .from('budget_alerts')
       .select('threshold')
@@ -384,7 +352,6 @@ async function checkAndRecordBudgetAlerts(phoneNumber, categoriesTouched = []) {
       continue;
     }
 
-    // Record all newly crossed thresholds so lower ones won't fire later
     const rowsToInsert = unsentThresholds.map((threshold) => ({
       budget_id: budget.id,
       user_id: user.id,
@@ -401,7 +368,6 @@ async function checkAndRecordBudgetAlerts(phoneNumber, categoriesTouched = []) {
       continue;
     }
 
-    // Notify with the highest newly crossed threshold for this budget
     const highestThreshold = Math.max(...unsentThresholds);
     newAlerts.push({
       category: budget.category,
@@ -416,7 +382,7 @@ async function checkAndRecordBudgetAlerts(phoneNumber, categoriesTouched = []) {
   return newAlerts;
 }
 
-module.exports = {
+export default {
   getMonthTimeInfo,
   computeBudgetMetrics,
   setBudget,

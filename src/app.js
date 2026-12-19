@@ -1,13 +1,12 @@
-const express = require('express');
-const helmet = require('helmet');
-const { rateLimit } = require('express-rate-limit');
-const supabase = require('./config/supabase');
-const requireApiAuth = require('./middleware/apiAuth');
-const expenseRoutes = require('./routes/expenseRoutes');
-const budgetRoutes = require('./routes/budgetRoutes');
-const webhookRoutes = require('./routes/webhookRoutes');
+import express from 'express';
+import helmet from 'helmet';
+import { rateLimit } from 'express-rate-limit';
+import supabase from './config/supabase.js';
+import requireApiAuth from './middleware/apiAuth.js';
+import expenseRoutes from './routes/expenseRoutes.js';
+import budgetRoutes from './routes/budgetRoutes.js';
+import webhookRoutes from './routes/webhookRoutes.js';
 
-// Create the Express application instance
 const app = express();
 
 // Trust the first proxy (required on Render for accurate rate-limiting IP detection)
@@ -20,24 +19,22 @@ app.use(helmet());
 app.use(
   express.json({
     limit: '100kb',
-    verify: (req, res, buf) => {
+    verify: (req, _res, buf) => {
       req.rawBody = buf;
     },
   })
 );
 
-// Rate limiting for private REST APIs
 const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
+  windowMs: 15 * 60 * 1000,
   max: 100,
   standardHeaders: true,
   legacyHeaders: false,
   message: { status: 'error', message: 'Too many API requests. Please try again later.' },
 });
 
-// Rate limiting for the WhatsApp webhook endpoint
 const webhookLimiter = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
+  windowMs: 60 * 1000,
   max: 60,
   standardHeaders: true,
   legacyHeaders: false,
@@ -45,7 +42,7 @@ const webhookLimiter = rateLimit({
 });
 
 // Lightweight public health check for Render
-app.get('/health', (req, res) => {
+app.get('/health', (_req, res) => {
   res.status(200).json({
     status: 'ok',
     message: 'WhatsApp Expense Tracker server is running',
@@ -60,7 +57,7 @@ app.use('/api/expenses', apiLimiter, requireApiAuth, expenseRoutes);
 app.use('/api/budgets', apiLimiter, requireApiAuth, budgetRoutes);
 
 // Protected database connectivity check
-app.get('/test-db', apiLimiter, requireApiAuth, async (req, res) => {
+app.get('/test-db', apiLimiter, requireApiAuth, async (_req, res) => {
   try {
     const { data, error } = await supabase
       .from('users')
@@ -90,7 +87,7 @@ app.get('/test-db', apiLimiter, requireApiAuth, async (req, res) => {
 });
 
 // Global error handler (prevents leaking stack traces or secrets)
-app.use((err, req, res, _next) => {
+app.use((err, _req, res, _next) => {
   if (err.type === 'entity.too.large') {
     return res.status(413).json({
       status: 'error',
@@ -112,4 +109,4 @@ app.use((err, req, res, _next) => {
   });
 });
 
-module.exports = app;
+export default app;

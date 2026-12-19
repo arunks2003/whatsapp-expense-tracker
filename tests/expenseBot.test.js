@@ -1,13 +1,10 @@
-const { describe, it, beforeEach } = require('node:test');
-const assert = require('node:assert/strict');
+import './setupEnv.js';
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
 
-// Provide dummy Supabase env vars so unit tests run without needing .env
-process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://example.supabase.co';
-process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'test-service-role-key';
-
-const geminiService = require('../src/services/gemini.service');
-const expenseBotService = require('../src/services/expenseBotService');
-const budgetService = require('../src/services/budgetService');
+import geminiService from '../src/services/gemini.service.js';
+import expenseBotService from '../src/services/expenseBotService.js';
+import budgetService from '../src/services/budgetService.js';
 
 describe('gemini.service validation & helpers', () => {
   it('computes today and yesterday in Asia/Kolkata timezone', () => {
@@ -287,12 +284,10 @@ describe('expenseBotService Milestone 7 intents', () => {
       },
     };
 
-    // Step 1: Request deletion -> must ask for confirmation, NOT delete yet
     const promptReply = await expenseBotService.processIncomingMessage('919839800903', 'Delete last expense', mockDeps);
     assert.equal(deletedId, null);
     assert.match(promptReply, /Reply \*YES\* to delete/i);
 
-    // Step 2: Reply YES -> performs deletion
     const confirmReply = await expenseBotService.processIncomingMessage('919839800903', 'YES', mockDeps);
     assert.equal(deletedId, 'exp-123');
     assert.match(confirmReply, /Expense Deleted/);

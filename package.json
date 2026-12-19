@@ -1,7 +1,8 @@
 {
   "name": "whatsapp-expense-tracker",
   "version": "1.0.0",
-  "description": "Personal WhatsApp Expense Tracker using Express, Supabase, OpenAI, and WhatsApp Cloud API",
+  "description": "Personal WhatsApp Expense Tracker using Express, Supabase, Gemini, and WhatsApp Cloud API",
+  "type": "module",
   "main": "src/server.js",
   "engines": {
     "node": ">=18.0.0"

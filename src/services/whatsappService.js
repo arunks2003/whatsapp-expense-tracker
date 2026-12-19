@@ -3,7 +3,7 @@ const GRAPH_API_VERSION = 'v21.0';
 /**
  * Sends a plain text WhatsApp message using the official Meta Graph API.
  */
-async function sendTextMessage(toPhoneNumber, messageText) {
+export async function sendTextMessage(toPhoneNumber, messageText) {
   const token = process.env.WHATSAPP_TOKEN;
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
 
@@ -40,6 +40,6 @@ async function sendTextMessage(toPhoneNumber, messageText) {
   return data;
 }
 
-module.exports = {
+export default {
   sendTextMessage,
 };

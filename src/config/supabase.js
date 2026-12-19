@@ -1,4 +1,4 @@
-const { createClient } = require('@supabase/supabase-js');
+import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -14,4 +14,4 @@ if (!supabaseUrl || !supabaseServiceRoleKey) {
 // Note: Service Role key bypasses Row Level Security (RLS), so keep it strictly on the backend.
 const supabase = createClient(supabaseUrl, supabaseServiceRoleKey);
 
-module.exports = supabase;
+export default supabase;

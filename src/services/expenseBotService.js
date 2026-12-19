@@ -1,24 +1,18 @@
-const geminiService = require('./gemini.service');
-const expenseService = require('./expenseService');
-const budgetService = require('./budgetService');
-const reliabilityService = require('./reliabilityService');
+import geminiService from './gemini.service.js';
+import expenseService from './expenseService.js';
+import budgetService from './budgetService.js';
+import reliabilityService from './reliabilityService.js';
 
 const DELETE_CONFIRMATION_TTL_MS = 5 * 60 * 1000;
 
 const CONFIRM_WORDS = new Set(['yes', 'y', 'confirm', 'haan', 'ha', 'ok', 'delete']);
 const CANCEL_WORDS = new Set(['no', 'n', 'cancel', 'nahi', 'na', 'stop']);
 
-/**
- * Formats a number as Indian Rupees (e.g. ₹1,410).
- */
 function formatRupees(amount) {
   return `₹${Number(amount || 0).toLocaleString('en-IN')}`;
 }
 
-/**
- * Returns the formatted WhatsApp help message.
- */
-function getHelpMessage() {
+export function getHelpMessage() {
   return [
     '🤖 *WhatsApp Expense Tracker — Help*',
     '',
@@ -53,10 +47,24 @@ function getHelpMessage() {
   ].join('\n');
 }
 
-/**
- * Handles persistent pending delete confirmation if the user has an active one.
- * Returns a reply string if handled, or null to continue normal parsing.
- */
+function formatBudgetAlerts(alerts) {
+  if (!alerts || alerts.length === 0) {
+    return '';
+  }
+
+  const lines = alerts.map((a) => {
+    const scope = a.category ? `*${a.category}* budget` : '*overall monthly* budget';
+    const icon = a.threshold >= 100 ? '🚨' : a.threshold >= 80 ? '⚠️' : '🔔';
+    const statusText = a.remaining < 0
+      ? `Exceeded by *${formatRupees(Math.abs(a.remaining))}*`
+      : `Remaining: *${formatRupees(a.remaining)}*`;
+
+    return `${icon} *Budget Alert (${a.threshold}%)*: You've used *${a.percent_used}%* of your ${scope} (${formatRupees(a.spent)} / ${formatRupees(a.budget)}). ${statusText}.`;
+  });
+
+  return `\n\n${lines.join('\n')}`;
+}
+
 async function handlePendingDeleteConfirmation(phoneNumber, messageText, db, reliability) {
   const pending = await reliability.getPendingDeletion(phoneNumber);
   if (!pending) {
@@ -80,40 +88,11 @@ async function handlePendingDeleteConfirmation(phoneNumber, messageText, db, rel
     return '✅ Deletion cancelled. Your expense was kept.';
   }
 
-  // User sent a new command instead of confirming/cancelling
   await reliability.clearPendingDeletion(phoneNumber);
   return null;
 }
 
-/**
- * Formats newly triggered 50%, 80%, or 100% budget alerts for WhatsApp.
- */
-function formatBudgetAlerts(alerts) {
-  if (!alerts || alerts.length === 0) {
-    return '';
-  }
-
-  const lines = alerts.map((a) => {
-    const scope = a.category ? `*${a.category}* budget` : '*overall monthly* budget';
-    const icon = a.threshold >= 100 ? '🚨' : a.threshold >= 80 ? '⚠️' : '🔔';
-    const statusText = a.remaining < 0
-      ? `Exceeded by *${formatRupees(Math.abs(a.remaining))}*`
-      : `Remaining: *${formatRupees(a.remaining)}*`;
-
-    return `${icon} *Budget Alert (${a.threshold}%)*: You've used *${a.percent_used}%* of your ${scope} (${formatRupees(a.spent)} / ${formatRupees(a.budget)}). ${statusText}.`;
-  });
-
-  return `\n\n${lines.join('\n')}`;
-}
-
-/**
- * Processes an incoming WhatsApp text message:
- * 1. Checks for any pending delete confirmation.
- * 2. Uses Gemini to parse the intent and fields.
- * 3. Executes the matching SQL-backed expense/budget service operation.
- * 4. Returns a formatted WhatsApp reply.
- */
-async function processIncomingMessage(phoneNumber, messageText, deps = {}) {
+export async function processIncomingMessage(phoneNumber, messageText, deps = {}) {
   const ai = deps.geminiService || geminiService;
   const db = deps.expenseService || expenseService;
   const budgets = deps.budgetService || budgetService;
@@ -124,7 +103,6 @@ async function processIncomingMessage(phoneNumber, messageText, deps = {}) {
     return confirmationReply;
   }
 
-  // Fast-path exact "help" command without spending a Gemini call
   if (/^\/?help$/i.test(messageText.trim())) {
     return getHelpMessage();
   }
@@ -476,7 +454,7 @@ async function processIncomingMessage(phoneNumber, messageText, deps = {}) {
       }
 
       return [
-        `💡 *Daily Spending Allowance*`,
+        '💡 *Daily Spending Allowance*',
         `• Remaining ${scope} budget: *${formatRupees(status.remaining)}*`,
         `• Days left in month (including today): *${status.days_remaining}*`,
         `• You can spend up to *${formatRupees(status.daily_allowance)}/day*`,
@@ -522,7 +500,7 @@ async function processIncomingMessage(phoneNumber, messageText, deps = {}) {
   }
 }
 
-module.exports = {
+export default {
   processIncomingMessage,
   getHelpMessage,
 };

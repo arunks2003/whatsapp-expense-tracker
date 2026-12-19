@@ -1,10 +1,10 @@
-const crypto = require('crypto');
+import crypto from 'crypto';
 
 /**
  * Protects private REST API endpoints (/api/expenses, /api/budgets) using API_AUTH_TOKEN.
  * Accepts either "x-api-key: <token>" or "Authorization: Bearer <token>".
  */
-function requireApiAuth(req, res, next) {
+export default function requireApiAuth(req, res, next) {
   const expectedToken = process.env.API_AUTH_TOKEN;
 
   if (!expectedToken) {
@@ -45,5 +45,3 @@ function requireApiAuth(req, res, next) {
 
   return next();
 }
-
-module.exports = requireApiAuth;

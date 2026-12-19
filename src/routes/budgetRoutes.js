@@ -1,10 +1,23 @@
-const express = require('express');
-const budgetService = require('../services/budgetService');
+import express from 'express';
+import budgetService from '../services/budgetService.js';
+import { isValidMonthString } from '../utils/dateUtils.js';
 
 const router = express.Router();
 
-function isValidMonth(monthStr) {
-  return typeof monthStr === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthStr);
+function requirePhoneParam(phoneNumber, res) {
+  if (!phoneNumber || typeof phoneNumber !== 'string' || !phoneNumber.trim()) {
+    res.status(400).json({ status: 'error', message: 'phone_number is required.' });
+    return null;
+  }
+  return phoneNumber.trim();
+}
+
+function validateOptionalMonth(month, res) {
+  if (month && !isValidMonthString(month)) {
+    res.status(400).json({ status: 'error', message: 'month must be in YYYY-MM format.' });
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -15,12 +28,8 @@ router.post('/', async (req, res) => {
   try {
     const { phone_number, category, amount, month } = req.body;
 
-    if (!phone_number || typeof phone_number !== 'string' || !phone_number.trim()) {
-      return res.status(400).json({
-        status: 'error',
-        message: 'phone_number is required.',
-      });
-    }
+    const phone = requirePhoneParam(phone_number, res);
+    if (!phone) return;
 
     const parsedAmount = Number(amount);
     if (amount === undefined || amount === null || Number.isNaN(parsedAmount) || parsedAmount <= 0) {
@@ -30,15 +39,10 @@ router.post('/', async (req, res) => {
       });
     }
 
-    if (month && !isValidMonth(month)) {
-      return res.status(400).json({
-        status: 'error',
-        message: 'month must be in YYYY-MM format.',
-      });
-    }
+    if (!validateOptionalMonth(month, res)) return;
 
     const result = await budgetService.setBudget({
-      phoneNumber: phone_number.trim(),
+      phoneNumber: phone,
       category: typeof category === 'string' && category.trim() ? category.trim() : null,
       amount: parsedAmount,
       month: month || null,
@@ -71,9 +75,8 @@ router.put('/', async (req, res) => {
   try {
     const { phone_number, category, amount, month } = req.body;
 
-    if (!phone_number || typeof phone_number !== 'string' || !phone_number.trim()) {
-      return res.status(400).json({ status: 'error', message: 'phone_number is required.' });
-    }
+    const phone = requirePhoneParam(phone_number, res);
+    if (!phone) return;
 
     const parsedAmount = Number(amount);
     if (amount === undefined || amount === null || Number.isNaN(parsedAmount) || parsedAmount <= 0) {
@@ -83,22 +86,17 @@ router.put('/', async (req, res) => {
       });
     }
 
-    if (month && !isValidMonth(month)) {
-      return res.status(400).json({ status: 'error', message: 'month must be in YYYY-MM format.' });
-    }
+    if (!validateOptionalMonth(month, res)) return;
 
     const result = await budgetService.updateBudget({
-      phoneNumber: phone_number.trim(),
+      phoneNumber: phone,
       category: typeof category === 'string' && category.trim() ? category.trim() : null,
       amount: parsedAmount,
       month: month || null,
     });
 
     if (result.status === 'not_found') {
-      return res.status(404).json({
-        status: 'error',
-        message: 'No matching budget found to update.',
-      });
+      return res.status(404).json({ status: 'error', message: 'No matching budget found to update.' });
     }
 
     return res.status(200).json({
@@ -114,22 +112,17 @@ router.put('/', async (req, res) => {
 
 /**
  * GET /api/budgets?phone_number=...&month=YYYY-MM
- * Lists all budgets for the month with spending and utilization.
  */
 router.get('/', async (req, res) => {
   try {
     const { phone_number, month } = req.query;
 
-    if (!phone_number || typeof phone_number !== 'string' || !phone_number.trim()) {
-      return res.status(400).json({ status: 'error', message: 'phone_number query parameter is required.' });
-    }
-
-    if (month && !isValidMonth(month)) {
-      return res.status(400).json({ status: 'error', message: 'month must be in YYYY-MM format.' });
-    }
+    const phone = requirePhoneParam(phone_number, res);
+    if (!phone) return;
+    if (!validateOptionalMonth(month, res)) return;
 
     const budgets = await budgetService.listBudgets({
-      phoneNumber: phone_number.trim(),
+      phoneNumber: phone,
       month: month || null,
     });
 
@@ -150,22 +143,17 @@ router.get('/', async (req, res) => {
 
 /**
  * GET /api/budgets/status?phone_number=...&category=...&month=YYYY-MM
- * Returns spending, remaining amount, percentage used, and daily allowance for a budget.
  */
 router.get('/status', async (req, res) => {
   try {
     const { phone_number, category, month } = req.query;
 
-    if (!phone_number || typeof phone_number !== 'string' || !phone_number.trim()) {
-      return res.status(400).json({ status: 'error', message: 'phone_number query parameter is required.' });
-    }
-
-    if (month && !isValidMonth(month)) {
-      return res.status(400).json({ status: 'error', message: 'month must be in YYYY-MM format.' });
-    }
+    const phone = requirePhoneParam(phone_number, res);
+    if (!phone) return;
+    if (!validateOptionalMonth(month, res)) return;
 
     const status = await budgetService.getBudgetStatus({
-      phoneNumber: phone_number.trim(),
+      phoneNumber: phone,
       category: typeof category === 'string' && category.trim() ? category.trim() : null,
       month: month || null,
     });
@@ -183,17 +171,13 @@ router.get('/status', async (req, res) => {
 
 /**
  * GET /api/budgets/forecast?phone_number=...
- * Returns an estimated month-end spending forecast based on average daily spending so far.
  */
 router.get('/forecast', async (req, res) => {
   try {
-    const { phone_number } = req.query;
+    const phone = requirePhoneParam(req.query.phone_number, res);
+    if (!phone) return;
 
-    if (!phone_number || typeof phone_number !== 'string' || !phone_number.trim()) {
-      return res.status(400).json({ status: 'error', message: 'phone_number query parameter is required.' });
-    }
-
-    const forecast = await budgetService.getSpendingForecast(phone_number.trim());
+    const forecast = await budgetService.getSpendingForecast(phone);
 
     if (!forecast) {
       return res.status(404).json({ status: 'error', message: 'No user found with this phone_number.' });
@@ -208,22 +192,17 @@ router.get('/forecast', async (req, res) => {
 
 /**
  * DELETE /api/budgets?phone_number=...&category=...&month=YYYY-MM
- * Deletes a monthly budget.
  */
 router.delete('/', async (req, res) => {
   try {
     const { phone_number, category, month } = req.query;
 
-    if (!phone_number || typeof phone_number !== 'string' || !phone_number.trim()) {
-      return res.status(400).json({ status: 'error', message: 'phone_number query parameter is required.' });
-    }
-
-    if (month && !isValidMonth(month)) {
-      return res.status(400).json({ status: 'error', message: 'month must be in YYYY-MM format.' });
-    }
+    const phone = requirePhoneParam(phone_number, res);
+    if (!phone) return;
+    if (!validateOptionalMonth(month, res)) return;
 
     const deleted = await budgetService.deleteBudget({
-      phoneNumber: phone_number.trim(),
+      phoneNumber: phone,
       category: typeof category === 'string' && category.trim() ? category.trim() : null,
       month: month || null,
     });
@@ -243,4 +222,4 @@ router.delete('/', async (req, res) => {
   }
 });
 
-module.exports = router;
+export default router;

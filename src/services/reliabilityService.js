@@ -1,10 +1,10 @@
-const supabase = require('../config/supabase');
+import supabase from '../config/supabase.js';
 
 /**
  * Atomically claims a WhatsApp message ID in Supabase.
  * Returns true if claimed (first delivery), false if already processed/in-flight (duplicate).
  */
-async function claimMessageId(messageId, senderPhone) {
+export async function claimMessageId(messageId, senderPhone) {
   const { error } = await supabase
     .from('processed_messages')
     .insert({
@@ -27,7 +27,7 @@ async function claimMessageId(messageId, senderPhone) {
 /**
  * Marks a claimed message as completed.
  */
-async function markMessageCompleted(messageId) {
+export async function markMessageCompleted(messageId) {
   const { error } = await supabase
     .from('processed_messages')
     .update({ status: 'completed' })
@@ -41,7 +41,7 @@ async function markMessageCompleted(messageId) {
 /**
  * Saves or replaces a pending deletion confirmation bound to a specific phone number and expense ID.
  */
-async function savePendingDeletion(phoneNumber, expenseId, ttlMs = 5 * 60 * 1000) {
+export async function savePendingDeletion(phoneNumber, expenseId, ttlMs = 5 * 60 * 1000) {
   const expiresAt = new Date(Date.now() + ttlMs).toISOString();
 
   const { error } = await supabase
@@ -63,7 +63,7 @@ async function savePendingDeletion(phoneNumber, expenseId, ttlMs = 5 * 60 * 1000
 /**
  * Fetches an active (non-expired) pending deletion for the given phone number.
  */
-async function getPendingDeletion(phoneNumber) {
+export async function getPendingDeletion(phoneNumber) {
   const { data, error } = await supabase
     .from('pending_deletions')
     .select('phone_number, expense_id, expires_at')
@@ -89,7 +89,7 @@ async function getPendingDeletion(phoneNumber) {
 /**
  * Removes any pending deletion confirmation for the given phone number.
  */
-async function clearPendingDeletion(phoneNumber) {
+export async function clearPendingDeletion(phoneNumber) {
   const { error } = await supabase
     .from('pending_deletions')
     .delete()
@@ -100,7 +100,7 @@ async function clearPendingDeletion(phoneNumber) {
   }
 }
 
-module.exports = {
+export default {
   claimMessageId,
   markMessageCompleted,
   savePendingDeletion,

@@ -1,8 +1,7 @@
-const { GoogleGenAI, Type } = require('@google/genai');
+import { GoogleGenAI, Type } from '@google/genai';
+import { getKolkataDates, isValidDateString, isValidMonthString } from '../utils/dateUtils.js';
 
-const IST_TIMEZONE = 'Asia/Kolkata';
-
-const ALLOWED_INTENTS = [
+export const ALLOWED_INTENTS = [
   'ADD_EXPENSE',
   'DAILY_SUMMARY',
   'MONTHLY_SUMMARY',
@@ -26,63 +25,13 @@ const ALLOWED_INTENTS = [
   'CLARIFICATION_REQUIRED',
 ];
 
-/**
- * Formats a Date object as YYYY-MM-DD in Asia/Kolkata timezone.
- */
-function formatKolkataDate(date) {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: IST_TIMEZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
-}
-
-/**
- * Returns today, yesterday, current month, last week, and last month ranges (YYYY-MM-DD in Asia/Kolkata).
- */
-function getKolkataDates(now = new Date()) {
-  const today = formatKolkataDate(now);
-  const yesterday = formatKolkataDate(new Date(now.getTime() - 24 * 60 * 60 * 1000));
-  const lastWeekStart = formatKolkataDate(new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000));
-
-  const [yearStr, monthStr] = today.split('-');
-  const year = Number(yearStr);
-  const month = Number(monthStr);
-  const currentMonthStart = `${yearStr}-${monthStr}-01`;
-
-  const prevYear = month === 1 ? year - 1 : year;
-  const prevMonth = month === 1 ? 12 : month - 1;
-  const prevMonthStr = String(prevMonth).padStart(2, '0');
-  const lastMonthStart = `${prevYear}-${prevMonthStr}-01`;
-  const prevLastDay = new Date(Date.UTC(prevYear, prevMonth, 0)).getUTCDate();
-  const lastMonthEnd = `${prevYear}-${prevMonthStr}-${String(prevLastDay).padStart(2, '0')}`;
-
-  return {
-    today,
-    yesterday,
-    lastWeekStart,
-    currentMonthStart,
-    lastMonthStart,
-    lastMonthEnd,
-  };
-}
-
-/**
- * Checks whether a string is a valid YYYY-MM-DD date.
- */
-function isValidDateString(dateStr) {
-  if (typeof dateStr !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-    return false;
-  }
-  const parsed = new Date(`${dateStr}T00:00:00Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(dateStr);
-}
+const MAX_USER_MESSAGE_LENGTH = 1000;
+const GEMINI_TIMEOUT_MS = 15000;
 
 /**
  * Validates and normalizes the structured JSON returned by Gemini.
  */
-function validateParsedResult(raw, today) {
+export function validateParsedResult(raw, today) {
   if (!raw || typeof raw !== 'object' || !ALLOWED_INTENTS.includes(raw.intent)) {
     return {
       intent: 'CLARIFICATION_REQUIRED',
@@ -94,6 +43,7 @@ function validateParsedResult(raw, today) {
       start_date: null,
       end_date: null,
       limit: null,
+      month: null,
       reply_message: 'Sorry, I could not understand that. Send *help* to see what I can do!',
     };
   }
@@ -115,7 +65,7 @@ function validateParsedResult(raw, today) {
     ? Math.min(raw.limit, 20)
     : null;
 
-  let normalizedExpenses = [];
+  const normalizedExpenses = [];
 
   if (intent === 'ADD_EXPENSE') {
     const rawItems = Array.isArray(raw.expenses) && raw.expenses.length > 0
@@ -127,7 +77,6 @@ function validateParsedResult(raw, today) {
         ? item.amount
         : null;
 
-      // Never allow partial saves or invented amounts
       if (itemAmount === null) {
         return {
           intent: 'CLARIFICATION_REQUIRED',
@@ -139,6 +88,7 @@ function validateParsedResult(raw, today) {
           start_date: null,
           end_date: null,
           limit: null,
+          month: null,
           reply_message: 'Please mention a valid amount for every expense (for example: "Spent 350 on dinner and 120 on metro").',
         };
       }
@@ -152,11 +102,9 @@ function validateParsedResult(raw, today) {
     }
   }
 
-  // Ensure ambiguous update requests ask for clarification
   if (intent === 'UPDATE_LAST_EXPENSE' && amount === null && !category && !description && !expenseDate) {
-    intent = 'CLARIFICATION_REQUIRED';
     return {
-      intent,
+      intent: 'CLARIFICATION_REQUIRED',
       expenses: [],
       amount: null,
       category: null,
@@ -170,7 +118,6 @@ function validateParsedResult(raw, today) {
     };
   }
 
-  // Never allow setting or updating a budget without a valid positive amount
   if ((intent === 'SET_BUDGET' || intent === 'UPDATE_BUDGET') && amount === null) {
     return {
       intent: 'CLARIFICATION_REQUIRED',
@@ -187,9 +134,7 @@ function validateParsedResult(raw, today) {
     };
   }
 
-  const month = typeof raw.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(raw.month)
-    ? raw.month
-    : null;
+  const month = isValidMonthString(raw.month) ? raw.month : null;
 
   return {
     intent,
@@ -211,21 +156,31 @@ function validateParsedResult(raw, today) {
 /**
  * Detects Gemini free-tier rate limit / quota errors.
  */
-function isRateLimitError(err) {
+export function isRateLimitError(err) {
   const status = err?.status || err?.code;
   const message = (err?.message || '').toLowerCase();
   return status === 429 || message.includes('429') || message.includes('resource_exhausted') || message.includes('quota');
 }
 
-/**
- * Lazily creates the GoogleGenAI client using GEMINI_API_KEY.
- */
 function createGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error('Missing GEMINI_API_KEY in environment variables.');
   }
   return new GoogleGenAI({ apiKey });
+}
+
+function withTimeout(promise, timeoutMs, errorMessage) {
+  let timer;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(errorMessage);
+      err.isTimeout = true;
+      reject(err);
+    }, timeoutMs);
+  });
+
+  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timer));
 }
 
 const EXPENSE_ITEM_SCHEMA = {
@@ -252,86 +207,32 @@ const RESPONSE_SCHEMA = {
       description: 'List of one or more expenses when intent is ADD_EXPENSE.',
       nullable: true,
     },
-    amount: {
-      type: Type.NUMBER,
-      description: 'Amount for UPDATE_LAST_EXPENSE.',
-      nullable: true,
-    },
-    category: {
-      type: Type.STRING,
-      description: 'Category filter or updated category.',
-      nullable: true,
-    },
-    description: {
-      type: Type.STRING,
-      description: 'Updated description for UPDATE_LAST_EXPENSE.',
-      nullable: true,
-    },
-    expense_date: {
-      type: Type.STRING,
-      description: 'Specific date (YYYY-MM-DD) for LIST_EXPENSES or UPDATE_LAST_EXPENSE.',
-      nullable: true,
-    },
-    start_date: {
-      type: Type.STRING,
-      description: 'Start date (YYYY-MM-DD) for date range queries.',
-      nullable: true,
-    },
-    end_date: {
-      type: Type.STRING,
-      description: 'End date (YYYY-MM-DD) for date range queries.',
-      nullable: true,
-    },
-    limit: {
-      type: Type.INTEGER,
-      description: 'Number of top expenses requested for TOP_EXPENSES (e.g. 5).',
-      nullable: true,
-    },
-    month: {
-      type: Type.STRING,
-      description: 'Target month in YYYY-MM format for budget intents if specified.',
-      nullable: true,
-    },
-    reply_message: {
-      type: Type.STRING,
-      description: 'Reply for GENERAL_CHAT or CLARIFICATION_REQUIRED.',
-      nullable: true,
-    },
+    amount: { type: Type.NUMBER, nullable: true },
+    category: { type: Type.STRING, nullable: true },
+    description: { type: Type.STRING, nullable: true },
+    expense_date: { type: Type.STRING, nullable: true },
+    start_date: { type: Type.STRING, nullable: true },
+    end_date: { type: Type.STRING, nullable: true },
+    limit: { type: Type.INTEGER, nullable: true },
+    month: { type: Type.STRING, nullable: true },
+    reply_message: { type: Type.STRING, nullable: true },
   },
   required: ['intent'],
 };
-
-const MAX_USER_MESSAGE_LENGTH = 1000;
-const GEMINI_TIMEOUT_MS = 15000;
-
-/**
- * Wraps a promise with a timeout so hung external API calls fail cleanly.
- */
-function withTimeout(promise, timeoutMs, errorMessage) {
-  let timer;
-  const timeoutPromise = new Promise((_, reject) => {
-    timer = setTimeout(() => {
-      const err = new Error(errorMessage);
-      err.isTimeout = true;
-      reject(err);
-    }, timeoutMs);
-  });
-
-  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timer));
-}
 
 /**
  * Parses a natural-language WhatsApp message (English, Hindi, or Hinglish) into a structured intent.
  * Only the sanitized message text and IST date context are sent to Gemini.
  */
-async function parseExpenseMessage(messageText, client = createGeminiClient()) {
+export async function parseExpenseMessage(messageText, client = createGeminiClient()) {
+  const dates = getKolkataDates();
+
   if (typeof messageText !== 'string' || !messageText.trim()) {
-    return validateParsedResult({ intent: 'CLARIFICATION_REQUIRED' }, getKolkataDates().today);
+    return validateParsedResult({ intent: 'CLARIFICATION_REQUIRED' }, dates.today);
   }
 
   const sanitizedMessage = messageText.trim().slice(0, MAX_USER_MESSAGE_LENGTH);
   const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-  const dates = getKolkataDates();
 
   const systemInstruction = `
 You are an assistant for a personal WhatsApp Expense Tracker.
@@ -417,7 +318,9 @@ Rules:
   }
 }
 
-module.exports = {
+export { getKolkataDates };
+
+export default {
   ALLOWED_INTENTS,
   getKolkataDates,
   validateParsedResult,

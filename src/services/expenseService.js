@@ -1,53 +1,24 @@
-const supabase = require('../config/supabase');
-
-const IST_TIMEZONE = 'Asia/Kolkata';
-
-/**
- * Formats a JavaScript Date object as YYYY-MM-DD in the Asia/Kolkata timezone.
- */
-function formatDate(date) {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: IST_TIMEZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
-}
+import supabase from '../config/supabase.js';
+import { formatKolkataDate, getKolkataDates } from '../utils/dateUtils.js';
 
 /**
  * Returns today's date, current month range, and previous month range (YYYY-MM-DD in Asia/Kolkata).
  */
-function getDateRanges() {
-  const today = formatDate(new Date());
-  const [yearStr, monthStr] = today.split('-');
-  const year = Number(yearStr);
-  const month = Number(monthStr);
-
-  const monthStart = `${yearStr}-${monthStr}-01`;
-  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const monthEnd = `${yearStr}-${monthStr}-${String(lastDay).padStart(2, '0')}`;
-
-  // Previous month range
-  const prevYear = month === 1 ? year - 1 : year;
-  const prevMonth = month === 1 ? 12 : month - 1;
-  const prevMonthStr = String(prevMonth).padStart(2, '0');
-  const prevMonthStart = `${prevYear}-${prevMonthStr}-01`;
-  const prevLastDay = new Date(Date.UTC(prevYear, prevMonth, 0)).getUTCDate();
-  const prevMonthEnd = `${prevYear}-${prevMonthStr}-${String(prevLastDay).padStart(2, '0')}`;
-
+export function getDateRanges() {
+  const dates = getKolkataDates();
   return {
-    today,
-    monthStart,
-    monthEnd,
-    prevMonthStart,
-    prevMonthEnd,
+    today: dates.today,
+    monthStart: dates.currentMonthStart,
+    monthEnd: dates.currentMonthEnd,
+    prevMonthStart: dates.lastMonthStart,
+    prevMonthEnd: dates.lastMonthEnd,
   };
 }
 
 /**
  * Finds a user by phone number. Returns null if not found.
  */
-async function findUserByPhone(phoneNumber) {
+export async function findUserByPhone(phoneNumber) {
   const { data, error } = await supabase
     .from('users')
     .select('id, phone_number, name, created_at')
@@ -64,7 +35,7 @@ async function findUserByPhone(phoneNumber) {
 /**
  * Finds a user by phone number, or creates one if they do not exist yet.
  */
-async function findOrCreateUser(phoneNumber, name = null) {
+export async function findOrCreateUser(phoneNumber, name = null) {
   const existingUser = await findUserByPhone(phoneNumber);
   if (existingUser) {
     return existingUser;
@@ -89,7 +60,7 @@ async function findOrCreateUser(phoneNumber, name = null) {
 /**
  * Adds a single new expense for the given phone number.
  */
-async function addExpense({
+export async function addExpense({
   phoneNumber,
   name,
   amount,
@@ -112,12 +83,12 @@ async function addExpense({
 /**
  * Atomically saves one or more expenses in a single SQL INSERT to prevent partial records.
  */
-async function addMultipleExpenses({ phoneNumber, name = null, expenses }) {
+export async function addMultipleExpenses({ phoneNumber, name = null, expenses }) {
   if (!Array.isArray(expenses) || expenses.length === 0) {
     throw new Error('At least one expense is required.');
   }
 
-  const today = formatDate(new Date());
+  const today = formatKolkataDate(new Date());
 
   // Validate all items before touching the database
   const validatedRows = expenses.map((item, index) => {
@@ -161,7 +132,7 @@ async function addMultipleExpenses({ phoneNumber, name = null, expenses }) {
 /**
  * Retrieves expenses for a user, with optional date, date range, and category filters.
  */
-async function getExpenses({ phoneNumber, date, startDate, endDate, category }) {
+export async function getExpenses({ phoneNumber, date, startDate, endDate, category }) {
   const user = await findUserByPhone(phoneNumber);
   if (!user) {
     return null;
@@ -201,7 +172,7 @@ async function getExpenses({ phoneNumber, date, startDate, endDate, category }) 
 /**
  * Helper to run a SQL SUM(amount) query for a user with optional date bounds and category.
  */
-async function sumExpensesForRange(userId, startDate = null, endDate = null, category = null) {
+export async function sumExpensesForRange(userId, startDate = null, endDate = null, category = null) {
   let query = supabase
     .from('expenses')
     .select('total:amount.sum()')
@@ -223,14 +194,13 @@ async function sumExpensesForRange(userId, startDate = null, endDate = null, cat
     throw new Error(`Failed to calculate total spending: ${error.message}`);
   }
 
-  const total = data && data[0] && data[0].total !== null ? Number(data[0].total) : 0;
-  return total;
+  return data && data[0] && data[0].total !== null ? Number(data[0].total) : 0;
 }
 
 /**
  * Calculates today's, current month's, and overall total spending using SQL queries.
  */
-async function getTotalSpending(phoneNumber, options = {}) {
+export async function getTotalSpending(phoneNumber, options = {}) {
   const user = await findUserByPhone(phoneNumber);
   if (!user) {
     return null;
@@ -238,7 +208,6 @@ async function getTotalSpending(phoneNumber, options = {}) {
 
   const { startDate = null, endDate = null, category = null } = options;
 
-  // If a custom date range or category is provided, return the filtered SQL total
   if (startDate || endDate || category) {
     const total = await sumExpensesForRange(user.id, startDate, endDate, category);
     return { total, startDate, endDate, category };
@@ -262,7 +231,7 @@ async function getTotalSpending(phoneNumber, options = {}) {
 /**
  * Calculates category-wise spending for the current month (or a custom date range) using SQL GROUP BY.
  */
-async function getCategoryWiseSpending(phoneNumber, options = {}) {
+export async function getCategoryWiseSpending(phoneNumber, options = {}) {
   const user = await findUserByPhone(phoneNumber);
   if (!user) {
     return null;
@@ -298,7 +267,7 @@ async function getCategoryWiseSpending(phoneNumber, options = {}) {
 /**
  * Compares current-month spending against previous-month spending using SQL SUM queries.
  */
-async function getMonthComparison(phoneNumber) {
+export async function getMonthComparison(phoneNumber) {
   const user = await findUserByPhone(phoneNumber);
   if (!user) {
     return null;
@@ -327,7 +296,7 @@ async function getMonthComparison(phoneNumber) {
 /**
  * Retrieves the top N largest expenses for a user (optionally filtered by date range).
  */
-async function getTopExpenses({ phoneNumber, limit = 5, startDate = null, endDate = null }) {
+export async function getTopExpenses({ phoneNumber, limit = 5, startDate = null, endDate = null }) {
   const user = await findUserByPhone(phoneNumber);
   if (!user) {
     return null;
@@ -362,7 +331,7 @@ async function getTopExpenses({ phoneNumber, limit = 5, startDate = null, endDat
 /**
  * Returns the most recently recorded expense for a user.
  */
-async function getLastExpense(phoneNumber) {
+export async function getLastExpense(phoneNumber) {
   const user = await findUserByPhone(phoneNumber);
   if (!user) {
     return null;
@@ -386,7 +355,7 @@ async function getLastExpense(phoneNumber) {
 /**
  * Updates the most recently recorded expense for a user (strictly scoped to user.id).
  */
-async function updateLastExpense(phoneNumber, updates) {
+export async function updateLastExpense(phoneNumber, updates) {
   const user = await findUserByPhone(phoneNumber);
   if (!user) {
     return { status: 'user_not_found' };
@@ -433,7 +402,7 @@ async function updateLastExpense(phoneNumber, updates) {
 /**
  * Deletes a specific expense by ID, strictly scoped to the user's ID.
  */
-async function deleteExpenseById(phoneNumber, expenseId) {
+export async function deleteExpenseById(phoneNumber, expenseId) {
   const user = await findUserByPhone(phoneNumber);
   if (!user) {
     return null;
@@ -454,8 +423,7 @@ async function deleteExpenseById(phoneNumber, expenseId) {
   return data;
 }
 
-module.exports = {
-  formatDate,
+export default {
   getDateRanges,
   findUserByPhone,
   findOrCreateUser,

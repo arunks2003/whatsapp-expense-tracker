@@ -1,21 +1,15 @@
-const crypto = require('crypto');
-const { describe, it, beforeEach } = require('node:test');
-const assert = require('node:assert/strict');
-const express = require('express');
-const request = require('supertest');
+import './setupEnv.js';
+import crypto from 'crypto';
+import { describe, it, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import request from 'supertest';
 
-// Set test environment variables before importing app/services
-process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://example.supabase.co';
-process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'test-service-role-key';
-process.env.META_APP_SECRET = 'test_meta_app_secret';
-process.env.AUTHORIZED_PHONE_NUMBER = '919839800903';
-process.env.API_AUTH_TOKEN = 'test_private_api_token';
-
-const app = require('../src/app');
-const { createWebhookRouter } = require('../src/routes/webhookRoutes');
-const geminiService = require('../src/services/gemini.service');
-const budgetService = require('../src/services/budgetService');
-const expenseBotService = require('../src/services/expenseBotService');
+import app from '../src/app.js';
+import { createWebhookRouter } from '../src/routes/webhookRoutes.js';
+import geminiService from '../src/services/gemini.service.js';
+import budgetService from '../src/services/budgetService.js';
+import expenseBotService from '../src/services/expenseBotService.js';
 
 function signPayload(rawBody, secret = process.env.META_APP_SECRET) {
   return 'sha256=' + crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
@@ -172,7 +166,6 @@ describe('Webhook Security & Reliability (Supertest)', () => {
     const payload = JSON.stringify(buildWebhookPayload('wamid.dup1', '919839800903', 'Spent 50 on tea'));
     const sig = signPayload(payload);
 
-    // Fire two concurrent duplicate requests at the exact same time
     const [res1, res2] = await Promise.all([
       request(testApp).post('/webhook').set('Content-Type', 'application/json').set('x-hub-signature-256', sig).send(payload),
       request(testApp).post('/webhook').set('Content-Type', 'application/json').set('x-hub-signature-256', sig).send(payload),
@@ -278,7 +271,6 @@ describe('Gemini Security, Failures & Timezone Edge Cases', () => {
   });
 
   it('handles month transitions correctly in Asia/Kolkata timezone', () => {
-    // 2026-12-31 19:00:00 UTC is 2027-01-01 00:30:00 IST (New Year in Kolkata!)
     const newYearIst = new Date('2026-12-31T19:00:00.000Z');
     const info = budgetService.getMonthTimeInfo(newYearIst);
     assert.equal(info.month, '2027-01');
