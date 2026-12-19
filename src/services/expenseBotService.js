@@ -1,0 +1,528 @@
+const geminiService = require('./gemini.service');
+const expenseService = require('./expenseService');
+const budgetService = require('./budgetService');
+const reliabilityService = require('./reliabilityService');
+
+const DELETE_CONFIRMATION_TTL_MS = 5 * 60 * 1000;
+
+const CONFIRM_WORDS = new Set(['yes', 'y', 'confirm', 'haan', 'ha', 'ok', 'delete']);
+const CANCEL_WORDS = new Set(['no', 'n', 'cancel', 'nahi', 'na', 'stop']);
+
+/**
+ * Formats a number as Indian Rupees (e.g. ₹1,410).
+ */
+function formatRupees(amount) {
+  return `₹${Number(amount || 0).toLocaleString('en-IN')}`;
+}
+
+/**
+ * Returns the formatted WhatsApp help message.
+ */
+function getHelpMessage() {
+  return [
+    '🤖 *WhatsApp Expense Tracker — Help*',
+    '',
+    '💸 *Add Expenses* (single or multiple):',
+    '• _Spent 350 on dinner_',
+    '• _Spent 120 on metro and 80 on coffee_',
+    '• _Kal 200 groceries_ (English / Hindi / Hinglish)',
+    '',
+    '📊 *Summaries & Insights*:',
+    '• _How much did I spend today?_',
+    '• _How much have I spent this month?_',
+    '• _How much did I spend last week?_',
+    '• _Food spending this month_',
+    '• _Show category-wise spending_',
+    '• _Compare this month with last month_',
+    '• _Show top 5 expenses_',
+    '• _Show today\'s expenses_',
+    '',
+    '✏️ *Edit or Delete Last Expense*:',
+    '• _Actually dinner was 400_',
+    '• _Change last expense category to Transport_',
+    '• _Delete last expense_ (asks for confirmation)',
+    '',
+    '🎯 *Budgets & Forecasts*:',
+    '• _Set monthly budget 15000_',
+    '• _Set Food budget 4000_',
+    '• _Update Food budget to 5000_',
+    '• _How much budget is left?_',
+    '• _Show my budgets_',
+    '• _How much can I spend per day?_',
+    '• _What is my spending forecast?_',
+  ].join('\n');
+}
+
+/**
+ * Handles persistent pending delete confirmation if the user has an active one.
+ * Returns a reply string if handled, or null to continue normal parsing.
+ */
+async function handlePendingDeleteConfirmation(phoneNumber, messageText, db, reliability) {
+  const pending = await reliability.getPendingDeletion(phoneNumber);
+  if (!pending) {
+    return null;
+  }
+
+  const normalized = messageText.trim().toLowerCase();
+
+  if (CONFIRM_WORDS.has(normalized)) {
+    await reliability.clearPendingDeletion(phoneNumber);
+    const deleted = await db.deleteExpenseById(phoneNumber, pending.expense_id);
+    if (!deleted) {
+      return '⚠️ Could not find that expense anymore — it may have already been deleted.';
+    }
+    const label = deleted.description ? `${deleted.description} (${deleted.category})` : deleted.category;
+    return `🗑️ *Expense Deleted*\nRemoved ${formatRupees(deleted.amount)} for *${label}* (${deleted.expense_date}).`;
+  }
+
+  if (CANCEL_WORDS.has(normalized)) {
+    await reliability.clearPendingDeletion(phoneNumber);
+    return '✅ Deletion cancelled. Your expense was kept.';
+  }
+
+  // User sent a new command instead of confirming/cancelling
+  await reliability.clearPendingDeletion(phoneNumber);
+  return null;
+}
+
+/**
+ * Formats newly triggered 50%, 80%, or 100% budget alerts for WhatsApp.
+ */
+function formatBudgetAlerts(alerts) {
+  if (!alerts || alerts.length === 0) {
+    return '';
+  }
+
+  const lines = alerts.map((a) => {
+    const scope = a.category ? `*${a.category}* budget` : '*overall monthly* budget';
+    const icon = a.threshold >= 100 ? '🚨' : a.threshold >= 80 ? '⚠️' : '🔔';
+    const statusText = a.remaining < 0
+      ? `Exceeded by *${formatRupees(Math.abs(a.remaining))}*`
+      : `Remaining: *${formatRupees(a.remaining)}*`;
+
+    return `${icon} *Budget Alert (${a.threshold}%)*: You've used *${a.percent_used}%* of your ${scope} (${formatRupees(a.spent)} / ${formatRupees(a.budget)}). ${statusText}.`;
+  });
+
+  return `\n\n${lines.join('\n')}`;
+}
+
+/**
+ * Processes an incoming WhatsApp text message:
+ * 1. Checks for any pending delete confirmation.
+ * 2. Uses Gemini to parse the intent and fields.
+ * 3. Executes the matching SQL-backed expense/budget service operation.
+ * 4. Returns a formatted WhatsApp reply.
+ */
+async function processIncomingMessage(phoneNumber, messageText, deps = {}) {
+  const ai = deps.geminiService || geminiService;
+  const db = deps.expenseService || expenseService;
+  const budgets = deps.budgetService || budgetService;
+  const reliability = deps.reliabilityService || reliabilityService;
+
+  const confirmationReply = await handlePendingDeleteConfirmation(phoneNumber, messageText, db, reliability);
+  if (confirmationReply !== null) {
+    return confirmationReply;
+  }
+
+  // Fast-path exact "help" command without spending a Gemini call
+  if (/^\/?help$/i.test(messageText.trim())) {
+    return getHelpMessage();
+  }
+
+  let parsed;
+  try {
+    parsed = await ai.parseExpenseMessage(messageText);
+  } catch (err) {
+    console.error('Gemini parsing error:', err.message);
+    if (err.isRateLimit) {
+      return '⏳ I am temporarily busy due to AI rate limits. Please try again in a minute.';
+    }
+    return '⚠️ Sorry, I had trouble understanding that right now. Send *help* to see examples.';
+  }
+
+  switch (parsed.intent) {
+    case 'ADD_EXPENSE': {
+      const itemsToSave = parsed.expenses.map((item) => ({
+        amount: item.amount,
+        category: item.category,
+        description: item.description,
+        expenseDate: item.expense_date,
+      }));
+
+      const { expenses: savedExpenses } = await db.addMultipleExpenses({
+        phoneNumber,
+        expenses: itemsToSave,
+      });
+
+      const summary = await db.getTotalSpending(phoneNumber);
+      const touchedCategories = savedExpenses.map((e) => e.category).filter(Boolean);
+      const alerts = await budgets.checkAndRecordBudgetAlerts(phoneNumber, touchedCategories);
+      const alertText = formatBudgetAlerts(alerts);
+
+      if (savedExpenses.length === 1) {
+        const exp = savedExpenses[0];
+        const label = exp.description ? `${exp.description} (${exp.category})` : exp.category;
+        return [
+          '✅ *Expense Saved*',
+          `• ${formatRupees(exp.amount)} — *${label}* (${exp.expense_date})`,
+          '',
+          `📅 Today: *${formatRupees(summary?.today)}*`,
+          `🗓️ This month: *${formatRupees(summary?.current_month)}*`,
+        ].join('\n') + alertText;
+      }
+
+      const itemLines = savedExpenses.map((exp) => {
+        const label = exp.description ? `${exp.description} (${exp.category})` : exp.category;
+        return `• ${formatRupees(exp.amount)} — *${label}* (${exp.expense_date})`;
+      });
+
+      return [
+        `✅ *${savedExpenses.length} Expenses Saved*`,
+        ...itemLines,
+        '',
+        `📅 Today: *${formatRupees(summary?.today)}*`,
+        `🗓️ This month: *${formatRupees(summary?.current_month)}*`,
+      ].join('\n') + alertText;
+    }
+
+    case 'DAILY_SUMMARY': {
+      const summary = await db.getTotalSpending(phoneNumber);
+      if (!summary) {
+        return '📭 You have not recorded any expenses yet.';
+      }
+      return `📅 *Today's Spending*\nTotal: *${formatRupees(summary.today)}*`;
+    }
+
+    case 'MONTHLY_SUMMARY': {
+      const summary = await db.getTotalSpending(phoneNumber);
+      if (!summary) {
+        return '📭 You have not recorded any expenses yet.';
+      }
+      return `🗓️ *This Month's Spending*\nTotal: *${formatRupees(summary.current_month)}*`;
+    }
+
+    case 'TOTAL_SUMMARY': {
+      const summary = await db.getTotalSpending(phoneNumber);
+      if (!summary) {
+        return '📭 You have not recorded any expenses yet.';
+      }
+      return [
+        '💰 *Spending Summary*',
+        `• Overall: *${formatRupees(summary.overall)}*`,
+        `• This month: *${formatRupees(summary.current_month)}*`,
+        `• Today: *${formatRupees(summary.today)}*`,
+      ].join('\n');
+    }
+
+    case 'DATE_RANGE_SUMMARY': {
+      const startDate = parsed.start_date || parsed.expense_date || null;
+      const endDate = parsed.end_date || parsed.expense_date || null;
+      const category = parsed.category || null;
+
+      const summary = await db.getTotalSpending(phoneNumber, {
+        startDate,
+        endDate,
+        category,
+      });
+
+      if (!summary) {
+        return '📭 You have not recorded any expenses yet.';
+      }
+
+      const categoryLabel = category ? ` on *${category}*` : '';
+      const rangeLabel = startDate && endDate
+        ? ` (${startDate} to ${endDate})`
+        : startDate
+          ? ` (from ${startDate})`
+          : '';
+
+      return `📊 *Spending${categoryLabel}${rangeLabel}*\nTotal: *${formatRupees(summary.total)}*`;
+    }
+
+    case 'CATEGORY_SUMMARY': {
+      const categories = await db.getCategoryWiseSpending(phoneNumber, {
+        startDate: parsed.start_date || null,
+        endDate: parsed.end_date || null,
+        category: parsed.category || null,
+      });
+
+      if (!categories || categories.length === 0) {
+        return '📭 No matching expenses found for that period.';
+      }
+
+      const lines = categories.map(
+        (item) => `• *${item.category}*: ${formatRupees(item.total)}`
+      );
+      return ['📊 *Category-wise Spending*', ...lines].join('\n');
+    }
+
+    case 'LIST_EXPENSES': {
+      const expenses = await db.getExpenses({
+        phoneNumber,
+        date: parsed.expense_date || null,
+        startDate: parsed.start_date || null,
+        endDate: parsed.end_date || null,
+        category: parsed.category || null,
+      });
+
+      if (!expenses || expenses.length === 0) {
+        return '📭 No matching expenses found.';
+      }
+
+      const recent = expenses.slice(0, 10);
+      const lines = recent.map((item) => {
+        const desc = item.description ? ` — ${item.description}` : '';
+        return `• ${item.expense_date}: *${formatRupees(item.amount)}* (${item.category}${desc})`;
+      });
+
+      return ['🧾 *Expenses*', ...lines].join('\n');
+    }
+
+    case 'TOP_EXPENSES': {
+      const limit = parsed.limit || 5;
+      const topExpenses = await db.getTopExpenses({
+        phoneNumber,
+        limit,
+        startDate: parsed.start_date || null,
+        endDate: parsed.end_date || null,
+      });
+
+      if (!topExpenses || topExpenses.length === 0) {
+        return '📭 You have not recorded any expenses yet.';
+      }
+
+      const lines = topExpenses.map((item, idx) => {
+        const desc = item.description ? ` — ${item.description}` : '';
+        return `${idx + 1}. *${formatRupees(item.amount)}* (${item.category}${desc}) • ${item.expense_date}`;
+      });
+
+      return [`🏆 *Top ${topExpenses.length} Largest Expenses*`, ...lines].join('\n');
+    }
+
+    case 'MONTH_COMPARISON': {
+      const comparison = await db.getMonthComparison(phoneNumber);
+      if (!comparison) {
+        return '📭 You have not recorded any expenses yet.';
+      }
+
+      const diffAbs = formatRupees(Math.abs(comparison.difference));
+      let trendLine = '• Same as last month';
+      if (comparison.difference > 0) {
+        const pct = comparison.percentage_change !== null ? ` (+${comparison.percentage_change}%)` : '';
+        trendLine = `📈 *${diffAbs} more* than last month${pct}`;
+      } else if (comparison.difference < 0) {
+        const pct = comparison.percentage_change !== null ? ` (${comparison.percentage_change}%)` : '';
+        trendLine = `📉 *${diffAbs} less* than last month${pct}`;
+      }
+
+      return [
+        '📊 *Month-over-Month Comparison*',
+        `• This month: *${formatRupees(comparison.current_month)}*`,
+        `• Last month: *${formatRupees(comparison.previous_month)}*`,
+        trendLine,
+      ].join('\n');
+    }
+
+    case 'UPDATE_LAST_EXPENSE': {
+      const result = await db.updateLastExpense(phoneNumber, {
+        amount: parsed.amount,
+        category: parsed.category,
+        description: parsed.description,
+        expenseDate: parsed.expense_date,
+      });
+
+      if (result.status === 'user_not_found' || result.status === 'no_expense_found') {
+        return '📭 You do not have any recorded expenses to update.';
+      }
+      if (result.status === 'no_updates_provided') {
+        return '❓ What would you like to change on your last expense? (e.g., _"Actually dinner was 400"_)';
+      }
+
+      const exp = result.expense;
+      const label = exp.description ? `${exp.description} (${exp.category})` : exp.category;
+      return `✏️ *Last Expense Updated*\n• ${formatRupees(exp.amount)} — *${label}* (${exp.expense_date})`;
+    }
+
+    case 'DELETE_LAST_EXPENSE': {
+      const lastExpense = await db.getLastExpense(phoneNumber);
+      if (!lastExpense) {
+        return '📭 You do not have any recorded expenses to delete.';
+      }
+
+      await reliability.savePendingDeletion(phoneNumber, lastExpense.id, DELETE_CONFIRMATION_TTL_MS);
+
+      const label = lastExpense.description
+        ? `${lastExpense.description} (${lastExpense.category})`
+        : lastExpense.category;
+
+      return [
+        '⚠️ *Confirm Deletion*',
+        `Last expense: *${formatRupees(lastExpense.amount)}* — ${label} (${lastExpense.expense_date})`,
+        '',
+        'Reply *YES* to delete or *NO* to cancel.',
+      ].join('\n');
+    }
+
+    case 'SET_BUDGET': {
+      const result = await budgets.setBudget({
+        phoneNumber,
+        category: parsed.category || null,
+        amount: parsed.amount,
+        month: parsed.month || null,
+      });
+
+      const scope = result.budget.category ? `*${result.budget.category}*` : '*Overall Monthly*';
+
+      if (result.status === 'already_exists') {
+        return `⚠️ A ${scope} budget of *${formatRupees(result.budget.amount)}* already exists for ${result.budget.month}.\nUse _"Update ${result.budget.category || 'monthly'} budget to ${parsed.amount}"_ to change it.`;
+      }
+
+      return `🎯 *Budget Set*\n• ${scope} (${result.budget.month}): *${formatRupees(result.budget.amount)}*`;
+    }
+
+    case 'UPDATE_BUDGET': {
+      const result = await budgets.updateBudget({
+        phoneNumber,
+        category: parsed.category || null,
+        amount: parsed.amount,
+        month: parsed.month || null,
+      });
+
+      if (result.status === 'not_found') {
+        const scope = parsed.category ? `*${parsed.category}*` : '*Overall Monthly*';
+        return `📭 No ${scope} budget found for this month. Say _"Set ${parsed.category || 'monthly'} budget ${parsed.amount}"_ to create one.`;
+      }
+
+      const scope = result.budget.category ? `*${result.budget.category}*` : '*Overall Monthly*';
+      return `✏️ *Budget Updated*\n• ${scope} (${result.budget.month}): *${formatRupees(result.budget.amount)}*`;
+    }
+
+    case 'GET_BUDGET_STATUS': {
+      const status = await budgets.getBudgetStatus({
+        phoneNumber,
+        category: parsed.category || null,
+        month: parsed.month || null,
+      });
+
+      if (!status) {
+        const scope = parsed.category ? `*${parsed.category}*` : '*Overall Monthly*';
+        return `📭 No ${scope} budget set for this month yet.`;
+      }
+
+      const scope = status.category ? `${status.category} Budget` : 'Overall Monthly Budget';
+      const remainingText = status.remaining < 0
+        ? `🚨 Over budget by *${formatRupees(Math.abs(status.remaining))}*`
+        : `• Remaining: *${formatRupees(status.remaining)}*`;
+
+      return [
+        `🎯 *${scope} (${status.month})*`,
+        `• Budget: *${formatRupees(status.budget)}*`,
+        `• Spent: *${formatRupees(status.spent)}* (*${status.percent_used}%*)`,
+        remainingText,
+      ].join('\n');
+    }
+
+    case 'LIST_BUDGETS': {
+      const list = await budgets.listBudgets({
+        phoneNumber,
+        month: parsed.month || null,
+      });
+
+      if (!list || list.length === 0) {
+        return '📭 You have not set any budgets for this month yet. Try _"Set monthly budget 15000"_.';
+      }
+
+      const lines = list.map((b) => {
+        const name = b.category || 'Overall Monthly';
+        const rem = b.remaining < 0
+          ? `Over by ${formatRupees(Math.abs(b.remaining))}`
+          : `${formatRupees(b.remaining)} left`;
+        return `• *${name}*: ${formatRupees(b.spent)} / ${formatRupees(b.budget)} (*${b.percent_used}%*, ${rem})`;
+      });
+
+      return [`🎯 *Your Budgets (${list[0].month})*`, ...lines].join('\n');
+    }
+
+    case 'DELETE_BUDGET': {
+      const deleted = await budgets.deleteBudget({
+        phoneNumber,
+        category: parsed.category || null,
+        month: parsed.month || null,
+      });
+
+      if (!deleted) {
+        return '📭 No matching budget found to delete for this month.';
+      }
+
+      const scope = deleted.category ? `*${deleted.category}*` : '*Overall Monthly*';
+      return `🗑️ *Budget Deleted*\nRemoved ${scope} budget (${formatRupees(deleted.amount)}) for ${deleted.month}.`;
+    }
+
+    case 'DAILY_SPENDING_ALLOWANCE': {
+      const status = await budgets.getBudgetStatus({
+        phoneNumber,
+        category: parsed.category || null,
+        month: parsed.month || null,
+      });
+
+      if (!status) {
+        const scope = parsed.category ? `*${parsed.category}*` : '*Overall Monthly*';
+        return `📭 No ${scope} budget set for this month. Set one first (e.g. _"Set monthly budget 15000"_).`;
+      }
+
+      const scope = status.category ? `*${status.category}*` : '*overall*';
+      if (status.remaining <= 0) {
+        return `🚨 You have already exceeded your ${scope} budget for ${status.month} by *${formatRupees(Math.abs(status.remaining))}*.`;
+      }
+
+      return [
+        `💡 *Daily Spending Allowance*`,
+        `• Remaining ${scope} budget: *${formatRupees(status.remaining)}*`,
+        `• Days left in month (including today): *${status.days_remaining}*`,
+        `• You can spend up to *${formatRupees(status.daily_allowance)}/day*`,
+      ].join('\n');
+    }
+
+    case 'SPENDING_FORECAST': {
+      const forecast = await budgets.getSpendingForecast(phoneNumber);
+      if (!forecast) {
+        return '📭 You have not recorded any expenses yet.';
+      }
+
+      const lines = [
+        `🔮 *Estimated Month-End Forecast (${forecast.month})*`,
+        `• Spent so far (${forecast.days_elapsed} days): *${formatRupees(forecast.spent_so_far)}*`,
+        `• Average daily spend: *${formatRupees(forecast.average_daily_spend)}/day*`,
+        `• *Estimated* month-end total (${forecast.days_in_month} days): *${formatRupees(forecast.estimated_month_end)}*`,
+      ];
+
+      if (forecast.overall_budget !== null) {
+        const diff = forecast.overall_budget - forecast.estimated_month_end;
+        lines.push(
+          diff >= 0
+            ? `✅ On track to stay *${formatRupees(diff)}* under your ${formatRupees(forecast.overall_budget)} budget.`
+            : `⚠️ Projected to exceed your ${formatRupees(forecast.overall_budget)} budget by *${formatRupees(Math.abs(diff))}*.`
+        );
+      }
+
+      lines.push('', '_Note: This is an estimate based on your average daily spending so far._');
+      return lines.join('\n');
+    }
+
+    case 'HELP':
+      return getHelpMessage();
+
+    case 'GENERAL_CHAT':
+    case 'CLARIFICATION_REQUIRED':
+    default:
+      return (
+        parsed.reply_message ||
+        'Send an expense like _"Spent 350 on dinner"_ or type *help* to see all commands.'
+      );
+  }
+}
+
+module.exports = {
+  processIncomingMessage,
+  getHelpMessage,
+};

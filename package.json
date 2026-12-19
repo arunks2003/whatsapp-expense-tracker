@@ -1,0 +1,26 @@
+{
+  "name": "whatsapp-expense-tracker",
+  "version": "1.0.0",
+  "description": "Personal WhatsApp Expense Tracker using Express, Supabase, OpenAI, and WhatsApp Cloud API",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@google/genai": "^3.12.0",
+    "@supabase/supabase-js": "^2.120.1",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.9",
+    "supertest": "^7.3.2"
+  }
+}

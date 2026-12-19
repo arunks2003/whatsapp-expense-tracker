@@ -1,0 +1,839 @@
+{
+  "info": {
+    "name": "WhatsApp Expense Tracker - API Tests",
+    "description": "API test suite covering health, security auth, database connectivity, expenses, and budgets.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "apikey",
+    "apikey": [
+      {
+        "key": "value",
+        "value": "{{apiAuthToken}}",
+        "type": "string"
+      },
+      {
+        "key": "key",
+        "value": "x-api-key",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "1. System & Database",
+      "item": [
+        {
+          "name": "Health Check",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Response has ok status', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(body.message).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "url": "{{baseUrl}}/health"
+          }
+        },
+        {
+          "name": "Unauthorized Private API Access (Blocked)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401 without API key', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "url": "{{baseUrl}}/api/expenses?phone_number={{phoneNumber}}"
+          }
+        },
+        {
+          "name": "Test Database Connection",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Supabase connection succeeded', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(body.rowCount).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/test-db"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Add Expense",
+      "item": [
+        {
+          "name": "Add Valid Expense (Dinner)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "pm.test('Expense object is returned with expected fields', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data).to.have.all.keys('id', 'user_id', 'amount', 'category', 'description', 'expense_date', 'created_at');",
+                  "  pm.expect(Number(body.data.amount)).to.eql(350);",
+                  "  pm.expect(body.data.category).to.eql('Food');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone_number\": \"{{phoneNumber}}\",\n  \"name\": \"Arun\",\n  \"amount\": 350,\n  \"category\": \"Food\",\n  \"description\": \"Dinner\",\n  \"expense_date\": \"{{testDate}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/expenses"
+          }
+        },
+        {
+          "name": "Add Valid Expense (Metro)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "pm.test('Expense amount and category match', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(Number(body.data.amount)).to.eql(120);",
+                  "  pm.expect(body.data.category).to.eql('Transport');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone_number\": \"{{phoneNumber}}\",\n  \"amount\": 120,\n  \"category\": \"Transport\",\n  \"description\": \"Metro\",\n  \"expense_date\": \"{{testDate}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/expenses"
+          }
+        },
+        {
+          "name": "Add Expense - Missing Amount",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test('Validation error returned for missing amount', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('error');",
+                  "  pm.expect(body.message).to.include('amount');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone_number\": \"{{phoneNumber}}\",\n  \"category\": \"Food\",\n  \"description\": \"Missing amount test\"\n}"
+            },
+            "url": "{{baseUrl}}/api/expenses"
+          }
+        },
+        {
+          "name": "Add Expense - Invalid Amount",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test('Validation error returned for invalid amount', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('error');",
+                  "  pm.expect(body.message).to.include('amount');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone_number\": \"{{phoneNumber}}\",\n  \"amount\": -50,\n  \"category\": \"Food\",\n  \"description\": \"Negative amount test\"\n}"
+            },
+            "url": "{{baseUrl}}/api/expenses"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Retrieve Expenses",
+      "item": [
+        {
+          "name": "Get All Expenses",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Response contains expenses array and matching count', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(body.data).to.be.an('array');",
+                  "  pm.expect(body.count).to.eql(body.data.length);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/expenses?phone_number={{phoneNumber}}"
+          }
+        },
+        {
+          "name": "Get Expenses Filtered by Date",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('All returned expenses match testDate', function () {",
+                  "  const body = pm.response.json();",
+                  "  const expectedDate = pm.variables.get('testDate');",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(body.data).to.be.an('array');",
+                  "  body.data.forEach(function (item) {",
+                  "    pm.expect(item.expense_date).to.eql(expectedDate);",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/expenses?phone_number={{phoneNumber}}&date={{testDate}}"
+          }
+        },
+        {
+          "name": "Get Expenses - Unknown Phone Number",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () {",
+                  "  pm.response.to.have.status(404);",
+                  "});",
+                  "",
+                  "pm.test('Error message returned for unknown user', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('error');",
+                  "  pm.expect(body.message).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/expenses?phone_number={{unknownPhoneNumber}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Spending Summaries",
+      "item": [
+        {
+          "name": "Get Spending Summary (Today, Current Month, Overall)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Summary returns today, current_month, and overall totals', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(body.data).to.have.all.keys('today', 'current_month', 'overall');",
+                  "  pm.expect(body.data.today).to.be.a('number');",
+                  "  pm.expect(body.data.current_month).to.be.a('number');",
+                  "  pm.expect(body.data.overall).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/expenses/summary?phone_number={{phoneNumber}}"
+          }
+        },
+        {
+          "name": "Get Spending Summary - Unknown Phone Number",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () {",
+                  "  pm.response.to.have.status(404);",
+                  "});",
+                  "",
+                  "pm.test('Error returned for unknown phone number', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('error');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/expenses/summary?phone_number={{unknownPhoneNumber}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Category-wise Spending",
+      "item": [
+        {
+          "name": "Get Category-wise Spending (Current Month)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Category-wise spending returns an array of category totals', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(body.data).to.be.an('array');",
+                  "  if (body.data.length > 0) {",
+                  "    pm.expect(body.data[0]).to.have.all.keys('category', 'total');",
+                  "    pm.expect(body.data[0].total).to.be.a('number');",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/expenses/categories?phone_number={{phoneNumber}}"
+          }
+        },
+        {
+          "name": "Get Category-wise Spending - Unknown Phone Number",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () {",
+                  "  pm.response.to.have.status(404);",
+                  "});",
+                  "",
+                  "pm.test('Error returned for unknown phone number', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('error');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/expenses/categories?phone_number={{unknownPhoneNumber}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Advanced Management (Milestone 7)",
+      "item": [
+        {
+          "name": "Add Batch Expenses",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "pm.test('Saved 2 expenses atomically', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(body.count).to.eql(2);",
+                  "  pm.expect(body.data).to.be.an('array').with.lengthOf(2);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone_number\": \"{{phoneNumber}}\",\n  \"expenses\": [\n    {\n      \"amount\": 150,\n      \"category\": \"Food\",\n      \"description\": \"Lunch\",\n      \"expense_date\": \"{{testDate}}\"\n    },\n    {\n      \"amount\": 80,\n      \"category\": \"Transport\",\n      \"description\": \"Auto\",\n      \"expense_date\": \"{{testDate}}\"\n    }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/api/expenses/batch"
+          }
+        },
+        {
+          "name": "Get Top 5 Largest Expenses",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Returns top expenses array', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(body.data).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/expenses/top?phone_number={{phoneNumber}}&limit=5"
+          }
+        },
+        {
+          "name": "Compare Current Month vs Previous Month",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Comparison returns current_month, previous_month, and difference', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(body.data).to.have.all.keys('current_month', 'previous_month', 'difference', 'percentage_change');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/expenses/compare?phone_number={{phoneNumber}}"
+          }
+        },
+        {
+          "name": "Update Last Expense",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Last expense amount updated', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(Number(body.data.amount)).to.eql(95);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone_number\": \"{{phoneNumber}}\",\n  \"amount\": 95,\n  \"description\": \"Auto (updated)\"\n}"
+            },
+            "url": "{{baseUrl}}/api/expenses/last"
+          }
+        },
+        {
+          "name": "Delete Last Expense - Without Confirmation (Blocked)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400 when confirm=true is missing', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});",
+                  "pm.test('Error asks for explicit confirmation', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('error');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/api/expenses/last?phone_number={{phoneNumber}}"
+          }
+        },
+        {
+          "name": "Delete Last Expense - With Confirmation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 when confirm=true', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Deleted expense is returned', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/api/expenses/last?phone_number={{phoneNumber}}&confirm=true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Budgets & Forecasts (Milestone 8)",
+      "item": [
+        {
+          "name": "Create Overall Monthly Budget",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "pm.test('Budget created', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(Number(body.data.amount)).to.eql(15000);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone_number\": \"{{phoneNumber}}\",\n  \"amount\": 15000\n}"
+            },
+            "url": "{{baseUrl}}/api/budgets"
+          }
+        },
+        {
+          "name": "Create Duplicate Monthly Budget (Blocked)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409 Conflict', function () {",
+                  "  pm.response.to.have.status(409);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone_number\": \"{{phoneNumber}}\",\n  \"amount\": 15000\n}"
+            },
+            "url": "{{baseUrl}}/api/budgets"
+          }
+        },
+        {
+          "name": "Update Overall Monthly Budget",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Budget updated to 20000', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(Number(body.data.amount)).to.eql(20000);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone_number\": \"{{phoneNumber}}\",\n  \"amount\": 20000\n}"
+            },
+            "url": "{{baseUrl}}/api/budgets"
+          }
+        },
+        {
+          "name": "List Monthly Budgets",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Returns budgets array', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(body.data).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/budgets?phone_number={{phoneNumber}}"
+          }
+        },
+        {
+          "name": "Get Overall Budget Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Status includes remaining, percent_used, and daily_allowance', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data).to.include.keys('budget', 'spent', 'remaining', 'percent_used', 'daily_allowance');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/budgets/status?phone_number={{phoneNumber}}"
+          }
+        },
+        {
+          "name": "Get Spending Forecast",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Forecast includes estimated_month_end and average_daily_spend', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data).to.include.keys('spent_so_far', 'average_daily_spend', 'estimated_month_end');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/budgets/forecast?phone_number={{phoneNumber}}"
+          }
+        },
+        {
+          "name": "Delete Overall Monthly Budget",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/api/budgets?phone_number={{phoneNumber}}"
+          }
+        }
+      ]
+    }
+  ]
+}
