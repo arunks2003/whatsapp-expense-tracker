@@ -31,10 +31,12 @@ export function getHelpMessage() {
     '• _Show top 5 expenses_',
     '• _Show today\'s expenses_',
     '',
-    '✏️ *Edit or Delete Last Expense*:',
+    '✏️ *Edit, Delete or Restore Last Expense*:',
     '• _Actually dinner was 400_',
     '• _Change last expense category to Transport_',
-    '• _Delete last expense_ (asks for confirmation)',
+    '• _Delete last expense_ (soft delete, asks for confirmation)',
+    '• _Delete 350 expense_ (or pick from matches if multiple)',
+    '• _Restore last deleted expense_',
     '',
     '🎯 *Budgets & Forecasts*:',
     '• _Set monthly budget 15000_',
@@ -73,19 +75,41 @@ async function handlePendingDeleteConfirmation(phoneNumber, messageText, db, rel
 
   const normalized = messageText.trim().toLowerCase();
 
-  if (CONFIRM_WORDS.has(normalized)) {
+  if (CANCEL_WORDS.has(normalized)) {
+    await reliability.clearPendingDeletion(phoneNumber);
+    return '✅ Deletion cancelled. Your expense was kept.';
+  }
+
+  // Multi-match selection: user replies with a number (e.g. "1", "2")
+  if (Array.isArray(pending.candidate_ids) && pending.candidate_ids.length > 0) {
+    if (/^\d+$/.test(normalized)) {
+      const idx = Number(normalized);
+      if (idx >= 1 && idx <= pending.candidate_ids.length) {
+        const chosenId = pending.candidate_ids[idx - 1];
+        await reliability.clearPendingDeletion(phoneNumber);
+        const deleted = await db.deleteExpenseById(phoneNumber, chosenId);
+        if (!deleted) {
+          return '⚠️ Could not find that expense anymore — it may have already been deleted.';
+        }
+        const label = deleted.description ? `${deleted.description} (${deleted.category})` : deleted.category;
+        return `🗑️ *Expense Deleted*\nRemoved ${formatRupees(deleted.amount)} for *${label}* (${deleted.expense_date}).\n_Tip: Say "restore last deleted expense" anytime to recover it._`;
+      }
+      return `❓ Please reply with a number between *1* and *${pending.candidate_ids.length}*, or *NO* to cancel.`;
+    }
+
+    await reliability.clearPendingDeletion(phoneNumber);
+    return null;
+  }
+
+  // Single-match confirmation: user replies YES
+  if (CONFIRM_WORDS.has(normalized) && pending.expense_id) {
     await reliability.clearPendingDeletion(phoneNumber);
     const deleted = await db.deleteExpenseById(phoneNumber, pending.expense_id);
     if (!deleted) {
       return '⚠️ Could not find that expense anymore — it may have already been deleted.';
     }
     const label = deleted.description ? `${deleted.description} (${deleted.category})` : deleted.category;
-    return `🗑️ *Expense Deleted*\nRemoved ${formatRupees(deleted.amount)} for *${label}* (${deleted.expense_date}).`;
-  }
-
-  if (CANCEL_WORDS.has(normalized)) {
-    await reliability.clearPendingDeletion(phoneNumber);
-    return '✅ Deletion cancelled. Your expense was kept.';
+    return `🗑️ *Expense Deleted*\nRemoved ${formatRupees(deleted.amount)} for *${label}* (${deleted.expense_date}).\n_Tip: Say "restore last deleted expense" anytime to recover it._`;
   }
 
   await reliability.clearPendingDeletion(phoneNumber);
@@ -338,6 +362,71 @@ export async function processIncomingMessage(phoneNumber, messageText, deps = {}
         `Last expense: *${formatRupees(lastExpense.amount)}* — ${label} (${lastExpense.expense_date})`,
         '',
         'Reply *YES* to delete or *NO* to cancel.',
+      ].join('\n');
+    }
+
+    case 'DELETE_EXPENSE': {
+      const matches = await db.findExpensesForDeletion({
+        phoneNumber,
+        amount: parsed.amount,
+        category: parsed.category,
+        description: parsed.description,
+        expenseDate: parsed.expense_date,
+        limit: 5,
+      });
+
+      if (!matches || matches.length === 0) {
+        return '📭 No matching active expense found to delete.';
+      }
+
+      if (matches.length === 1) {
+        const match = matches[0];
+        await reliability.savePendingDeletion(phoneNumber, match.id, DELETE_CONFIRMATION_TTL_MS);
+        const label = match.description ? `${match.description} (${match.category})` : match.category;
+
+        return [
+          '⚠️ *Confirm Deletion*',
+          `Found: *${formatRupees(match.amount)}* — ${label} (${match.expense_date})`,
+          '',
+          'Reply *YES* to delete or *NO* to cancel.',
+        ].join('\n');
+      }
+
+      await reliability.savePendingDeletionCandidates(
+        phoneNumber,
+        matches.map((m) => m.id),
+        DELETE_CONFIRMATION_TTL_MS
+      );
+
+      const lines = matches.map((item, idx) => {
+        const label = item.description ? `${item.description} (${item.category})` : item.category;
+        return `${idx + 1}. *${formatRupees(item.amount)}* — ${label} • ${item.expense_date}`;
+      });
+
+      return [
+        `⚠️ *Multiple matching expenses found (${matches.length})*`,
+        ...lines,
+        '',
+        `Reply with a number (*1–${matches.length}*) to delete that expense, or *NO* to cancel.`,
+      ].join('\n');
+    }
+
+    case 'RESTORE_LAST_EXPENSE': {
+      const result = await db.restoreLastDeletedExpense(phoneNumber);
+      if (result.status !== 'restored') {
+        return '📭 No deleted expenses found to recover.';
+      }
+
+      const exp = result.expense;
+      const summary = await db.getTotalSpending(phoneNumber);
+      const label = exp.description ? `${exp.description} (${exp.category})` : exp.category;
+
+      return [
+        '♻️ *Expense Restored*',
+        `• ${formatRupees(exp.amount)} — *${label}* (${exp.expense_date})`,
+        '',
+        `📅 Today: *${formatRupees(summary?.today)}*`,
+        `🗓️ This month: *${formatRupees(summary?.current_month)}*`,
       ].join('\n');
     }
 

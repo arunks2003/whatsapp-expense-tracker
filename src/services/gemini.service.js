@@ -13,6 +13,8 @@ export const ALLOWED_INTENTS = [
   'MONTH_COMPARISON',
   'UPDATE_LAST_EXPENSE',
   'DELETE_LAST_EXPENSE',
+  'DELETE_EXPENSE',
+  'RESTORE_LAST_EXPENSE',
   'SET_BUDGET',
   'UPDATE_BUDGET',
   'GET_BUDGET_STATUS',
@@ -115,6 +117,22 @@ export function validateParsedResult(raw, today) {
       limit: null,
       month: null,
       reply_message: 'What would you like to update on your last expense? (e.g., "Actually dinner was 400" or "Change last expense category to Transport")',
+    };
+  }
+
+  if (intent === 'DELETE_EXPENSE' && amount === null && !category && !description && !expenseDate) {
+    return {
+      intent: 'CLARIFICATION_REQUIRED',
+      expenses: [],
+      amount: null,
+      category: null,
+      description: null,
+      expense_date: null,
+      start_date: null,
+      end_date: null,
+      limit: null,
+      month: null,
+      reply_message: 'Please mention the amount or description of the expense to delete (for example: "Delete 350 expense" or "Delete 120 metro").',
     };
   }
 
@@ -261,6 +279,8 @@ Classify the message into one intent:
 - MONTH_COMPARISON: Compare current month vs previous month ("Compare this month with last month").
 - UPDATE_LAST_EXPENSE: Correct/update the last recorded expense ("Actually dinner was 400", "Change last expense category to Transport"). Put only the changed fields in amount, category, description, or expense_date.
 - DELETE_LAST_EXPENSE: Delete/undo the last recorded expense ("Delete last expense", "Undo last entry").
+- DELETE_EXPENSE: Delete a specific expense by amount and/or description/category/date ("Delete 350 expense", "Delete my 120 metro expense", "Delete 500 dinner from yesterday"). Set amount, and optional category, description, expense_date.
+- RESTORE_LAST_EXPENSE: Recover/restore the most recently deleted expense ("Restore last deleted expense", "Recover deleted expense", "Undo delete", "Wapas lao last deleted expense").
 - SET_BUDGET: Create a monthly budget ("Set monthly budget 15000", "Set Food budget 4000", "Is mahine ka budget 10000 rakho"). Set amount, and set category if a specific category is mentioned (leave category null for overall monthly budget).
 - UPDATE_BUDGET: Update an existing monthly budget ("Update Food budget to 5000", "Increase monthly budget to 20000").
 - GET_BUDGET_STATUS: Check remaining budget or utilization ("How much budget is left?", "Food budget status", "Budget kitna bacha hai?").

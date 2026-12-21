@@ -299,6 +299,113 @@ describe('expenseBotService Milestone 7 intents', () => {
     });
     assert.match(reply, /WhatsApp Expense Tracker — Help/);
     assert.match(reply, /Budgets & Forecasts/);
+    assert.match(reply, /Restore last deleted expense/);
+  });
+
+  it('restores the most recently soft-deleted expense for RESTORE_LAST_EXPENSE', async () => {
+    const reply = await expenseBotService.processIncomingMessage(
+      '919839800903',
+      'Restore last deleted expense',
+      {
+        reliabilityService: { getPendingDeletion: async () => null },
+        geminiService: {
+          parseExpenseMessage: async () => ({ intent: 'RESTORE_LAST_EXPENSE' }),
+        },
+        expenseService: {
+          restoreLastDeletedExpense: async () => ({
+            status: 'restored',
+            expense: {
+              amount: 350,
+              category: 'Food',
+              description: 'Dinner',
+              expense_date: '2026-12-19',
+            },
+          }),
+          getTotalSpending: async () => ({ today: 350, current_month: 1410, overall: 1410 }),
+        },
+      }
+    );
+
+    assert.match(reply, /Expense Restored/);
+    assert.match(reply, /₹350/);
+    assert.match(reply, /Today: \*₹350\*/);
+  });
+
+  it('replies cleanly when there are no deleted expenses to restore', async () => {
+    const reply = await expenseBotService.processIncomingMessage(
+      '919839800903',
+      'Recover deleted expense',
+      {
+        reliabilityService: { getPendingDeletion: async () => null },
+        geminiService: {
+          parseExpenseMessage: async () => ({ intent: 'RESTORE_LAST_EXPENSE' }),
+        },
+        expenseService: {
+          restoreLastDeletedExpense: async () => ({ status: 'no_deleted_expense' }),
+        },
+      }
+    );
+
+    assert.match(reply, /No deleted expenses found/i);
+  });
+
+  it('handles DELETE_EXPENSE with 0 matches', async () => {
+    const reply = await expenseBotService.processIncomingMessage(
+      '919839800903',
+      'Delete 999 expense',
+      {
+        reliabilityService: { getPendingDeletion: async () => null },
+        geminiService: {
+          parseExpenseMessage: async () => ({ intent: 'DELETE_EXPENSE', amount: 999 }),
+        },
+        expenseService: {
+          findExpensesForDeletion: async () => [],
+        },
+      }
+    );
+
+    assert.match(reply, /No matching active expense found/i);
+  });
+
+  it('handles DELETE_EXPENSE with multiple matches and lets user pick by number', async () => {
+    let deletedId = null;
+    let storedPending = null;
+
+    const mockDeps = {
+      reliabilityService: {
+        getPendingDeletion: async () => storedPending,
+        savePendingDeletionCandidates: async (phone, candidateIds) => {
+          storedPending = { phone_number: phone, expense_id: null, candidate_ids: candidateIds };
+        },
+        clearPendingDeletion: async () => {
+          storedPending = null;
+        },
+      },
+      geminiService: {
+        parseExpenseMessage: async () => ({ intent: 'DELETE_EXPENSE', amount: 350 }),
+      },
+      expenseService: {
+        findExpensesForDeletion: async () => [
+          { id: 'exp-1', amount: 350, category: 'Food', description: 'Dinner', expense_date: '2026-12-21' },
+          { id: 'exp-2', amount: 350, category: 'Food', description: 'Lunch', expense_date: '2026-12-19' },
+        ],
+        deleteExpenseById: async (_phone, id) => {
+          deletedId = id;
+          return { id, amount: 350, category: 'Food', description: 'Lunch', expense_date: '2026-12-19' };
+        },
+      },
+    };
+
+    const listReply = await expenseBotService.processIncomingMessage('919839800903', 'Delete 350 expense', mockDeps);
+    assert.equal(deletedId, null);
+    assert.match(listReply, /Multiple matching expenses found \(2\)/);
+    assert.match(listReply, /1\. \*₹350\* — Dinner/);
+    assert.match(listReply, /2\. \*₹350\* — Lunch/);
+
+    const pickReply = await expenseBotService.processIncomingMessage('919839800903', '2', mockDeps);
+    assert.equal(deletedId, 'exp-2');
+    assert.match(pickReply, /Expense Deleted/);
+    assert.match(pickReply, /Lunch/);
   });
 });
 

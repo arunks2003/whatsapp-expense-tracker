@@ -50,6 +50,7 @@ export async function savePendingDeletion(phoneNumber, expenseId, ttlMs = 5 * 60
       {
         phone_number: phoneNumber,
         expense_id: expenseId,
+        candidate_ids: null,
         expires_at: expiresAt,
       },
       { onConflict: 'phone_number' }
@@ -61,12 +62,35 @@ export async function savePendingDeletion(phoneNumber, expenseId, ttlMs = 5 * 60
 }
 
 /**
+ * Saves multiple candidate expense IDs so the user can pick one by number (1..N).
+ */
+export async function savePendingDeletionCandidates(phoneNumber, candidateIds, ttlMs = 5 * 60 * 1000) {
+  const expiresAt = new Date(Date.now() + ttlMs).toISOString();
+
+  const { error } = await supabase
+    .from('pending_deletions')
+    .upsert(
+      {
+        phone_number: phoneNumber,
+        expense_id: null,
+        candidate_ids: candidateIds,
+        expires_at: expiresAt,
+      },
+      { onConflict: 'phone_number' }
+    );
+
+  if (error) {
+    throw new Error(`Failed to save pending deletion candidates: ${error.message}`);
+  }
+}
+
+/**
  * Fetches an active (non-expired) pending deletion for the given phone number.
  */
 export async function getPendingDeletion(phoneNumber) {
   const { data, error } = await supabase
     .from('pending_deletions')
-    .select('phone_number, expense_id, expires_at')
+    .select('phone_number, expense_id, candidate_ids, expires_at')
     .eq('phone_number', phoneNumber)
     .maybeSingle();
 
@@ -104,6 +128,7 @@ export default {
   claimMessageId,
   markMessageCompleted,
   savePendingDeletion,
+  savePendingDeletionCandidates,
   getPendingDeletion,
   clearPendingDeletion,
 };

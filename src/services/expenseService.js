@@ -142,6 +142,7 @@ export async function getExpenses({ phoneNumber, date, startDate, endDate, categ
     .from('expenses')
     .select('id, amount, category, description, expense_date, created_at')
     .eq('user_id', user.id)
+    .is('deleted_at', null)
     .order('expense_date', { ascending: false })
     .order('created_at', { ascending: false });
 
@@ -176,7 +177,8 @@ export async function sumExpensesForRange(userId, startDate = null, endDate = nu
   let query = supabase
     .from('expenses')
     .select('total:amount.sum()')
-    .eq('user_id', userId);
+    .eq('user_id', userId)
+    .is('deleted_at', null);
 
   if (startDate) {
     query = query.gte('expense_date', startDate);
@@ -245,6 +247,7 @@ export async function getCategoryWiseSpending(phoneNumber, options = {}) {
     .from('expenses')
     .select('category, total:amount.sum()')
     .eq('user_id', user.id)
+    .is('deleted_at', null)
     .gte('expense_date', startDate)
     .lte('expense_date', endDate);
 
@@ -308,6 +311,7 @@ export async function getTopExpenses({ phoneNumber, limit = 5, startDate = null,
     .from('expenses')
     .select('id, amount, category, description, expense_date, created_at')
     .eq('user_id', user.id)
+    .is('deleted_at', null)
     .order('amount', { ascending: false })
     .order('created_at', { ascending: false })
     .limit(safeLimit);
@@ -341,6 +345,7 @@ export async function getLastExpense(phoneNumber) {
     .from('expenses')
     .select('id, user_id, amount, category, description, expense_date, created_at')
     .eq('user_id', user.id)
+    .is('deleted_at', null)
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -389,6 +394,7 @@ export async function updateLastExpense(phoneNumber, updates) {
     .update(fieldsToUpdate)
     .eq('id', lastExpense.id)
     .eq('user_id', user.id)
+    .is('deleted_at', null)
     .select('id, user_id, amount, category, description, expense_date, created_at')
     .single();
 
@@ -400,7 +406,53 @@ export async function updateLastExpense(phoneNumber, updates) {
 }
 
 /**
- * Deletes a specific expense by ID, strictly scoped to the user's ID.
+ * Finds active expenses matching optional amount, category, description, and date filters.
+ */
+export async function findExpensesForDeletion({
+  phoneNumber,
+  amount = null,
+  category = null,
+  description = null,
+  expenseDate = null,
+  limit = 5,
+}) {
+  const user = await findUserByPhone(phoneNumber);
+  if (!user) {
+    return [];
+  }
+
+  let query = supabase
+    .from('expenses')
+    .select('id, amount, category, description, expense_date, created_at')
+    .eq('user_id', user.id)
+    .is('deleted_at', null)
+    .order('expense_date', { ascending: false })
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  if (amount !== null && amount !== undefined) {
+    query = query.eq('amount', Number(amount));
+  }
+  if (category) {
+    query = query.ilike('category', category.trim());
+  }
+  if (description) {
+    query = query.ilike('description', `%${description.trim()}%`);
+  }
+  if (expenseDate) {
+    query = query.eq('expense_date', expenseDate);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    throw new Error(`Failed to search expenses: ${error.message}`);
+  }
+
+  return data || [];
+}
+
+/**
+ * Soft-deletes a specific expense by ID, strictly scoped to the user's ID.
  */
 export async function deleteExpenseById(phoneNumber, expenseId) {
   const user = await findUserByPhone(phoneNumber);
@@ -410,17 +462,83 @@ export async function deleteExpenseById(phoneNumber, expenseId) {
 
   const { data, error } = await supabase
     .from('expenses')
-    .delete()
+    .update({ deleted_at: new Date().toISOString() })
     .eq('id', expenseId)
     .eq('user_id', user.id)
-    .select('id, amount, category, description, expense_date')
+    .is('deleted_at', null)
+    .select('id, amount, category, description, expense_date, deleted_at')
     .maybeSingle();
 
   if (error) {
-    throw new Error(`Failed to delete expense: ${error.message}`);
+    throw new Error(`Failed to soft-delete expense: ${error.message}`);
   }
 
   return data;
+}
+
+/**
+ * Lists soft-deleted expenses for a user, ordered by most recently deleted first.
+ */
+export async function getDeletedExpenses(phoneNumber) {
+  const user = await findUserByPhone(phoneNumber);
+  if (!user) {
+    return null;
+  }
+
+  const { data, error } = await supabase
+    .from('expenses')
+    .select('id, amount, category, description, expense_date, deleted_at')
+    .eq('user_id', user.id)
+    .not('deleted_at', 'is', null)
+    .order('deleted_at', { ascending: false })
+    .limit(20);
+
+  if (error) {
+    throw new Error(`Failed to fetch deleted expenses: ${error.message}`);
+  }
+
+  return data;
+}
+
+/**
+ * Restores the most recently soft-deleted expense for a user.
+ */
+export async function restoreLastDeletedExpense(phoneNumber) {
+  const user = await findUserByPhone(phoneNumber);
+  if (!user) {
+    return { status: 'user_not_found' };
+  }
+
+  const { data: lastDeleted, error: findErr } = await supabase
+    .from('expenses')
+    .select('id, amount, category, description, expense_date, deleted_at')
+    .eq('user_id', user.id)
+    .not('deleted_at', 'is', null)
+    .order('deleted_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (findErr) {
+    throw new Error(`Failed to look up deleted expense: ${findErr.message}`);
+  }
+
+  if (!lastDeleted) {
+    return { status: 'no_deleted_expense' };
+  }
+
+  const { data: restored, error: restoreErr } = await supabase
+    .from('expenses')
+    .update({ deleted_at: null })
+    .eq('id', lastDeleted.id)
+    .eq('user_id', user.id)
+    .select('id, user_id, amount, category, description, expense_date, created_at')
+    .single();
+
+  if (restoreErr) {
+    throw new Error(`Failed to restore expense: ${restoreErr.message}`);
+  }
+
+  return { status: 'restored', expense: restored };
 }
 
 export default {
@@ -437,5 +555,8 @@ export default {
   getTopExpenses,
   getLastExpense,
   updateLastExpense,
+  findExpensesForDeletion,
   deleteExpenseById,
+  getDeletedExpenses,
+  restoreLastDeletedExpense,
 };

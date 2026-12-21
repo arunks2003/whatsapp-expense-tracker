@@ -355,11 +355,101 @@ router.delete('/last', async (req, res) => {
 
     return res.status(200).json({
       status: 'ok',
-      message: 'Last expense deleted successfully',
+      message: 'Last expense soft-deleted successfully',
       data: deleted,
     });
   } catch (err) {
     console.error('Error deleting last expense:', err.message);
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+/**
+ * GET /api/expenses/deleted?phone_number=...
+ * Lists soft-deleted expenses for a user.
+ */
+router.get('/deleted', async (req, res) => {
+  try {
+    const phone = requirePhoneParam(req.query.phone_number, res);
+    if (!phone) return;
+
+    const deletedExpenses = await expenseService.getDeletedExpenses(phone);
+    if (deletedExpenses === null) {
+      return res.status(404).json({ status: 'error', message: 'No user found with this phone_number.' });
+    }
+
+    return res.status(200).json({
+      status: 'ok',
+      count: deletedExpenses.length,
+      data: deletedExpenses,
+    });
+  } catch (err) {
+    console.error('Error fetching deleted expenses:', err.message);
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+/**
+ * POST /api/expenses/restore-last
+ * Restores the most recently soft-deleted expense for a user.
+ */
+router.post('/restore-last', async (req, res) => {
+  try {
+    const phone = requirePhoneParam(req.body.phone_number, res);
+    if (!phone) return;
+
+    const result = await expenseService.restoreLastDeletedExpense(phone);
+    if (result.status !== 'restored') {
+      return res.status(404).json({
+        status: 'error',
+        message: 'No deleted expense found to restore.',
+      });
+    }
+
+    return res.status(200).json({
+      status: 'ok',
+      message: 'Last deleted expense restored successfully',
+      data: result.expense,
+    });
+  } catch (err) {
+    console.error('Error restoring deleted expense:', err.message);
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+/**
+ * DELETE /api/expenses/:id?phone_number=...&confirm=true
+ * Soft-deletes a specific expense by ID when confirm=true is explicitly passed.
+ */
+router.delete('/:id', async (req, res) => {
+  try {
+    const { phone_number, confirm } = req.query;
+
+    const phone = requirePhoneParam(phone_number, res);
+    if (!phone) return;
+
+    if (confirm !== 'true') {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Explicit confirmation required. Pass confirm=true to delete this expense.',
+      });
+    }
+
+    const deleted = await expenseService.deleteExpenseById(phone, req.params.id);
+    if (!deleted) {
+      return res.status(404).json({
+        status: 'error',
+        message: 'No active expense found with this id for this phone_number.',
+      });
+    }
+
+    return res.status(200).json({
+      status: 'ok',
+      message: 'Expense soft-deleted successfully',
+      data: deleted,
+    });
+  } catch (err) {
+    console.error('Error deleting expense by id:', err.message);
     return res.status(500).json({ status: 'error', message: err.message });
   }
 });
