@@ -834,6 +834,126 @@
           }
         }
       ]
+    },
+    {
+      "name": "8. Analytics & AI Insights (Milestone 11)",
+      "item": [
+        {
+          "name": "Get Spending Analytics (This Month)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Returns full deterministic analytics structure', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "  pm.expect(body.data).to.include.keys('total_spending', 'category_breakdown', 'weekday_vs_weekend', 'comparison', 'budget_status', 'forecast', 'unusual_expenses', 'spending_health');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/analytics?phone_number={{phoneNumber}}&period=this_month"
+          }
+        },
+        {
+          "name": "Get Analytics Insights (Deterministic Mode)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Returns analytics and structured insights', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data).to.include.keys('analytics', 'insights');",
+                  "  pm.expect(body.data.insights).to.include.keys('overall_summary', 'spending_health', 'key_observations', 'savings_opportunities', 'recommendations');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/analytics/insights?phone_number={{phoneNumber}}&period=this_month&include_ai=false"
+          }
+        },
+        {
+          "name": "Get Analytics Insights (With Gemini AI)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Returns valid spending_health status', function () {",
+                  "  const body = pm.response.json();",
+                  "  const allowed = ['HEALTHY', 'MODERATE', 'NEEDS_ATTENTION', 'OVER_BUDGET', 'INSUFFICIENT_DATA'];",
+                  "  pm.expect(allowed).to.include(body.data.insights.spending_health);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/analytics/insights?phone_number={{phoneNumber}}&period=this_month&include_ai=true"
+          }
+        },
+        {
+          "name": "Get Category Analytics (Food - Last 30 Days)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/analytics?phone_number={{phoneNumber}}&period=last_30_days&category=Food"
+          }
+        },
+        {
+          "name": "Get Analytics - Invalid Period (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/analytics?phone_number={{phoneNumber}}&period=invalid_period"
+          }
+        }
+      ]
     }
   ]
 }

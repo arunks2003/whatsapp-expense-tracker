@@ -2,6 +2,8 @@ import geminiService from './gemini.service.js';
 import expenseService from './expenseService.js';
 import budgetService from './budgetService.js';
 import reliabilityService from './reliabilityService.js';
+import analyticsService from './analyticsService.js';
+import aiInsightsService from './aiInsightsService.js';
 
 const DELETE_CONFIRMATION_TTL_MS = 5 * 60 * 1000;
 
@@ -46,7 +48,207 @@ export function getHelpMessage() {
     '• _Show my budgets_',
     '• _How much can I spend per day?_',
     '• _What is my spending forecast?_',
+    '',
+    '🧠 *AI Analytics & Insights*:',
+    '• _Analyze my spending this month_',
+    '• _Where am I spending too much?_',
+    '• _How can I save more money?_',
+    '• _Am I spending more than last month?_',
+    '• _Show my unusual expenses_',
+    '• _Analyze my food expenses_',
+    '• _How much do I spend on weekends?_',
+    '• _What is my spending health?_',
   ].join('\n');
+}
+
+function getHealthBadge(status) {
+  switch (status) {
+    case 'HEALTHY':
+      return '🟢 *HEALTHY*';
+    case 'MODERATE':
+      return '🟡 *MODERATE*';
+    case 'NEEDS_ATTENTION':
+      return '🟠 *NEEDS ATTENTION*';
+    case 'OVER_BUDGET':
+      return '🔴 *OVER BUDGET*';
+    case 'INSUFFICIENT_DATA':
+    default:
+      return '⚪ *INSUFFICIENT DATA*';
+  }
+}
+
+function formatComparisonLine(comparison) {
+  if (!comparison) return null;
+  if (comparison.previous_total <= 0) {
+    return `• Previous (${comparison.previous_start_date} to ${comparison.previous_end_date}): No recorded spending`;
+  }
+  const diffAbs = formatRupees(Math.abs(comparison.difference));
+  const partialTag = comparison.is_partial_month ? ' (equivalent elapsed days)' : '';
+  if (comparison.difference > 0) {
+    return `• vs ${comparison.previous_start_date}–${comparison.previous_end_date}${partialTag}: *+${diffAbs} (+${comparison.percentage_change}%)* 📈`;
+  }
+  if (comparison.difference < 0) {
+    return `• vs ${comparison.previous_start_date}–${comparison.previous_end_date}${partialTag}: *-${diffAbs} (${comparison.percentage_change}%)* 📉`;
+  }
+  return `• vs ${comparison.previous_start_date}–${comparison.previous_end_date}${partialTag}: Same as previous period`;
+}
+
+function formatTopCategories(categories, limit = 4) {
+  return categories.slice(0, limit).map(
+    (c) => `• *${c.category}*: ${formatRupees(c.total)} (${c.percentage}%, ${c.transaction_count} tx)`
+  );
+}
+
+function formatAnalyticsReport(analytics, insights, mode = 'overview') {
+  const titleMap = {
+    overview: '📊 *Spending Analysis*',
+    trends: '📈 *Spending Trends*',
+    unusual: '🔎 *Unusual Expenses*',
+    savings: '💡 *Savings Opportunities*',
+    health: '🩺 *Spending Health*',
+    weekend: '📅 *Weekday vs Weekend Spending*',
+    category: analytics.category_filter
+      ? `🍽️ *${analytics.category_filter} Expense Analysis*`
+      : '📊 *Category Analysis*',
+  };
+
+  const title = titleMap[mode] || '📊 *Spending Analysis*';
+  const lines = [
+    title,
+    `_${analytics.range.label} (${analytics.range.start_date} to ${analytics.range.end_date})_`,
+  ];
+
+  if (analytics.transaction_count === 0) {
+    lines.push('', '📭 No recorded expenses found for this period.');
+    return lines.join('\n');
+  }
+
+  lines.push(
+    '',
+    `💰 Total: *${formatRupees(analytics.total_spending)}* (${analytics.transaction_count} transactions)`,
+    `• Avg/day: *${formatRupees(analytics.average_daily_spending)}* | Avg/tx: *${formatRupees(analytics.average_transaction_amount)}*`
+  );
+
+  // Mode-specific numeric sections
+  if (mode === 'weekend') {
+    const wk = analytics.weekday_vs_weekend;
+    lines.push(
+      '',
+      `🏢 Weekdays (${wk.weekday_days}d): *${formatRupees(wk.weekday_total)}* (*${formatRupees(wk.weekday_avg_per_day)}/day*, ${wk.weekday_transactions} tx)`,
+      `🎉 Weekends (${wk.weekend_days}d): *${formatRupees(wk.weekend_total)}* (*${formatRupees(wk.weekend_avg_per_day)}/day*, ${wk.weekend_transactions} tx)`
+    );
+    if (wk.weekday_avg_per_day > 0 && wk.weekend_days > 0) {
+      const ratio = (wk.weekend_avg_per_day / wk.weekday_avg_per_day).toFixed(1);
+      lines.push(`• Weekend/day is *${ratio}x* weekday/day.`);
+    }
+    return lines.join('\n');
+  }
+
+  if (mode === 'health') {
+    lines.push('', `Status: ${getHealthBadge(analytics.spending_health.status)}`);
+    if (analytics.budget_status?.overall) {
+      const ob = analytics.budget_status.overall;
+      lines.push(`• Monthly Budget: *${formatRupees(ob.spent)} / ${formatRupees(ob.budget)}* (*${ob.percent_used}%*)`);
+    }
+    if (analytics.spending_health.reasons?.length) {
+      lines.push('', '*Why:*', ...analytics.spending_health.reasons.map((r) => `• ${r}`));
+    }
+    lines.push('', `_${analytics.spending_health.disclaimer}_`);
+    return lines.join('\n');
+  }
+
+  if (mode === 'unusual') {
+    if (analytics.unusual_expenses.length === 0) {
+      lines.push('', '✅ No unusually large expenses detected compared with your recent history.');
+      return lines.join('\n');
+    }
+    lines.push(
+      '',
+      '*Detected Outliers:*',
+      ...analytics.unusual_expenses.map(
+        (u) => `• *${formatRupees(u.amount)}* — ${u.category}${u.description ? ` (${u.description})` : ''} on ${u.expense_date}\n  _${u.reason}_`
+      )
+    );
+    if (insights?.recommendations?.length) {
+      lines.push('', '*Recommendations:*', ...insights.recommendations.slice(0, 2).map((r) => `• ${r}`));
+    }
+    return lines.join('\n');
+  }
+
+  if (mode === 'overview' || mode === 'category') {
+    if (analytics.category_breakdown.length > 0 && !analytics.category_filter) {
+      lines.push('', '*Top Categories:*', ...formatTopCategories(analytics.category_breakdown, 4));
+    }
+    if (analytics.highest_spending_day) {
+      lines.push(
+        `• Highest day: *${analytics.highest_spending_day.date}* (${formatRupees(analytics.highest_spending_day.total)})`
+      );
+    }
+  }
+
+  if (mode === 'trends' || mode === 'overview') {
+    const cmpLine = formatComparisonLine(analytics.comparison);
+    if (cmpLine) {
+      lines.push('', '*Comparison:*', cmpLine);
+    }
+    if (mode === 'trends' && analytics.category_trends.length > 0) {
+      const topMovers = analytics.category_trends.filter((t) => t.difference !== 0).slice(0, 4);
+      if (topMovers.length > 0) {
+        lines.push(
+          '',
+          '*Category Changes:*',
+          ...topMovers.map((t) => {
+            const sign = t.difference > 0 ? '+' : '-';
+            const pct = t.percentage_change !== null ? ` (${sign}${Math.abs(t.percentage_change)}%)` : '';
+            return `• *${t.category}*: ${sign}${formatRupees(Math.abs(t.difference))}${pct}`;
+          })
+        );
+      }
+    }
+  }
+
+  if (analytics.budget_status?.overall && (mode === 'overview' || mode === 'savings')) {
+    const ob = analytics.budget_status.overall;
+    const rem = ob.remaining < 0
+      ? `Over by *${formatRupees(Math.abs(ob.remaining))}*`
+      : `${formatRupees(ob.remaining)} left`;
+    lines.push('', `🎯 *Budget:* ${formatRupees(ob.spent)} / ${formatRupees(ob.budget)} (*${ob.percent_used}%*, ${rem})`);
+  }
+
+  if (insights?.key_observations?.length && mode !== 'savings') {
+    lines.push('', '*Key Observations:*', ...insights.key_observations.slice(0, 3).map((o) => `• ${o}`));
+  }
+
+  if (insights?.budget_warnings?.length) {
+    lines.push('', '*Budget Warnings:*', ...insights.budget_warnings.slice(0, 2).map((w) => `⚠️ ${w}`));
+  }
+
+  if (insights?.savings_opportunities?.length && (mode === 'savings' || mode === 'overview' || mode === 'category')) {
+    lines.push(
+      '',
+      '*Savings Ideas (Hypothetical Estimates):*',
+      ...insights.savings_opportunities.slice(0, 3).map((s) => {
+        const amt = s.hypothetical_monthly_saving
+          ? ` (~${formatRupees(s.hypothetical_monthly_saving)} est.)`
+          : '';
+        return `• *${s.area}*${amt}: ${s.suggestion}`;
+      })
+    );
+  }
+
+  if (insights?.recommendations?.length) {
+    lines.push('', '*Recommendations:*', ...insights.recommendations.slice(0, 3).map((r) => `• ${r}`));
+  }
+
+  if (mode === 'overview') {
+    lines.push('', `Health: ${getHealthBadge(analytics.spending_health.status)}`);
+  }
+
+  if (insights?.source === 'deterministic' && mode !== 'weekend') {
+    lines.push('', '_Summary generated from backend analytics._');
+  }
+
+  return lines.join('\n');
 }
 
 function formatBudgetAlerts(alerts) {
@@ -121,6 +323,8 @@ export async function processIncomingMessage(phoneNumber, messageText, deps = {}
   const db = deps.expenseService || expenseService;
   const budgets = deps.budgetService || budgetService;
   const reliability = deps.reliabilityService || reliabilityService;
+  const analyticsSvc = deps.analyticsService || analyticsService;
+  const insightsSvc = deps.aiInsightsService || aiInsightsService;
 
   const confirmationReply = await handlePendingDeleteConfirmation(phoneNumber, messageText, db, reliability);
   if (confirmationReply !== null) {
@@ -574,6 +778,44 @@ export async function processIncomingMessage(phoneNumber, messageText, deps = {}
 
       lines.push('', '_Note: This is an estimate based on your average daily spending so far._');
       return lines.join('\n');
+    }
+
+    case 'ANALYZE_SPENDING':
+    case 'SPENDING_TRENDS':
+    case 'UNUSUAL_EXPENSES':
+    case 'SAVINGS_SUGGESTIONS':
+    case 'SPENDING_HEALTH':
+    case 'WEEKEND_ANALYSIS':
+    case 'CATEGORY_ANALYSIS': {
+      const modeMap = {
+        ANALYZE_SPENDING: 'overview',
+        SPENDING_TRENDS: 'trends',
+        UNUSUAL_EXPENSES: 'unusual',
+        SAVINGS_SUGGESTIONS: 'savings',
+        SPENDING_HEALTH: 'health',
+        WEEKEND_ANALYSIS: 'weekend',
+        CATEGORY_ANALYSIS: 'category',
+      };
+      const mode = modeMap[parsed.intent];
+
+      const analytics = await analyticsSvc.getSpendingAnalytics(phoneNumber, {
+        period: parsed.period || (parsed.start_date && parsed.end_date ? 'custom' : 'this_month'),
+        startDate: parsed.start_date || null,
+        endDate: parsed.end_date || null,
+        category: parsed.category || null,
+      });
+
+      // Minimize Gemini calls: deterministic-only modes and empty histories skip AI insights
+      const needsAi =
+        analytics.transaction_count > 0 &&
+        mode !== 'weekend' &&
+        mode !== 'health';
+
+      const insights = needsAi
+        ? await insightsSvc.generateSpendingInsights(analytics, { focus: mode })
+        : analyticsSvc.buildDeterministicInsights(analytics);
+
+      return formatAnalyticsReport(analytics, insights, mode);
     }
 
     case 'HELP':

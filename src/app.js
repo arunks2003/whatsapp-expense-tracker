@@ -5,6 +5,7 @@ import supabase from './config/supabase.js';
 import requireApiAuth from './middleware/apiAuth.js';
 import expenseRoutes from './routes/expenseRoutes.js';
 import budgetRoutes from './routes/budgetRoutes.js';
+import analyticsRoutes from './routes/analyticsRoutes.js';
 import webhookRoutes from './routes/webhookRoutes.js';
 
 const app = express();
@@ -55,6 +56,7 @@ app.use('/webhook', webhookLimiter, webhookRoutes);
 // Private REST APIs (protected by API_AUTH_TOKEN)
 app.use('/api/expenses', apiLimiter, requireApiAuth, expenseRoutes);
 app.use('/api/budgets', apiLimiter, requireApiAuth, budgetRoutes);
+app.use('/api/analytics', apiLimiter, requireApiAuth, analyticsRoutes);
 
 // Protected database connectivity check
 app.get('/test-db', apiLimiter, requireApiAuth, async (_req, res) => {

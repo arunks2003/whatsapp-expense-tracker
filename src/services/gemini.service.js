@@ -1,5 +1,10 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import { getKolkataDates, isValidDateString, isValidMonthString } from '../utils/dateUtils.js';
+import {
+  ALLOWED_PERIODS,
+  getKolkataDates,
+  isValidDateString,
+  isValidMonthString,
+} from '../utils/dateUtils.js';
 
 export const ALLOWED_INTENTS = [
   'ADD_EXPENSE',
@@ -22,6 +27,13 @@ export const ALLOWED_INTENTS = [
   'DELETE_BUDGET',
   'DAILY_SPENDING_ALLOWANCE',
   'SPENDING_FORECAST',
+  'ANALYZE_SPENDING',
+  'SPENDING_TRENDS',
+  'UNUSUAL_EXPENSES',
+  'SAVINGS_SUGGESTIONS',
+  'SPENDING_HEALTH',
+  'WEEKEND_ANALYSIS',
+  'CATEGORY_ANALYSIS',
   'HELP',
   'GENERAL_CHAT',
   'CLARIFICATION_REQUIRED',
@@ -46,6 +58,7 @@ export function validateParsedResult(raw, today) {
       end_date: null,
       limit: null,
       month: null,
+      period: null,
       reply_message: 'Sorry, I could not understand that. Send *help* to see what I can do!',
     };
   }
@@ -153,6 +166,9 @@ export function validateParsedResult(raw, today) {
   }
 
   const month = isValidMonthString(raw.month) ? raw.month : null;
+  const period = typeof raw.period === 'string' && ALLOWED_PERIODS.includes(raw.period)
+    ? raw.period
+    : null;
 
   return {
     intent,
@@ -165,6 +181,7 @@ export function validateParsedResult(raw, today) {
     end_date: endDate,
     limit,
     month,
+    period,
     reply_message: typeof raw.reply_message === 'string' && raw.reply_message.trim()
       ? raw.reply_message.trim()
       : null,
@@ -233,6 +250,12 @@ const RESPONSE_SCHEMA = {
     end_date: { type: Type.STRING, nullable: true },
     limit: { type: Type.INTEGER, nullable: true },
     month: { type: Type.STRING, nullable: true },
+    period: {
+      type: Type.STRING,
+      enum: ALLOWED_PERIODS,
+      nullable: true,
+      description: 'Named period for analytics queries (today, yesterday, this_week, last_week, this_month, last_month, last_7_days, last_30_days, custom).',
+    },
     reply_message: { type: Type.STRING, nullable: true },
   },
   required: ['intent'],
@@ -287,7 +310,14 @@ Classify the message into one intent:
 - LIST_BUDGETS: Show all budgets for this month ("Show my budgets", "List all budgets").
 - DELETE_BUDGET: Delete a budget ("Delete Food budget", "Remove monthly budget").
 - DAILY_SPENDING_ALLOWANCE: Ask how much can be spent per day for the rest of the month ("How much can I spend per day?", "Daily spending allowance", "Roz kitna kharch kar sakta hoon?").
-- SPENDING_FORECAST: Ask for estimated month-end spending ("What is my spending forecast?", "Month end estimate", "Is mahine total kitna kharch hoga?").
+- SPENDING_FORECAST: Ask for estimated month-end spending ("What is my spending forecast?", "What is my expected spending by month-end?", "Month end estimate", "Is mahine total kitna kharch hoga?").
+- ANALYZE_SPENDING: Overall spending analysis or "where am I spending too much?" ("Analyze my spending this month", "Where am I spending too much?", "What are my spending habits?", "Is mahine mera kharcha analyze karo"). Set period if mentioned (default this_month).
+- SPENDING_TRENDS: Spending trends and comparison with previous period ("Am I spending more than last month?", "Show my spending trends", "Pichhle mahine se zyada kharch hua kya?").
+- UNUSUAL_EXPENSES: Ask for unusually large or outlier expenses ("Show my unusual expenses", "Any unusual spending?").
+- SAVINGS_SUGGESTIONS: Ask how to save more money or reduce spending ("How can I save more money?", "Main paise kaise bacha sakta hu?", "Where can I cut expenses?").
+- SPENDING_HEALTH: Ask for spending health status ("What is my spending health?", "Am I on track with my budget?", "Mera spending health kaisa hai?").
+- WEEKEND_ANALYSIS: Compare weekday vs weekend spending ("How much do I spend on weekends?", "Weekend vs weekday spending").
+- CATEGORY_ANALYSIS: Deep analysis of a specific category ("Analyze my food expenses", "Transport spending analysis"). Set category and optional period.
 - HELP: User asks for help or commands ("help", "what can you do?").
 - GENERAL_CHAT: Greetings or casual chat.
 - CLARIFICATION_REQUIRED: Unclear message, missing amount when adding an expense, or ambiguous correction.
